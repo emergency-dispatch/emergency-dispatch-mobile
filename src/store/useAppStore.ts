@@ -165,6 +165,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         storage.removeItem('LAST_SOS_REPORTED_AT'),
         currentUser?.id ? storage.removeItem(`LAST_SOS_REPORTED_AT_${currentUser.id}`) : Promise.resolve(),
         currentRefresh ? authService.logout(currentRefresh) : Promise.resolve(),
+        Promise.resolve().then(async () => {
+          try {
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const { GoogleSignin } = require('@react-native-google-signin/google-signin');
+            await GoogleSignin.signOut();
+          } catch {
+            // Ignore when running on Expo Go or without active Google session
+          }
+        }),
       ]);
     } catch {
       // Ignore error during cleanup

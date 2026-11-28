@@ -41,11 +41,19 @@ import { storage } from '../../services/storage';
 import { isValidEmail, isValidPhoneNumber } from '../../utils/validators';
 import { useResponsive } from '../../utils/responsive';
 
-import * as WebBrowser from 'expo-web-browser';
-import * as Google from 'expo-auth-session/providers/google';
 import { AppConfig } from '../../constants/config';
 
-WebBrowser.maybeCompleteAuthSession();
+type GoogleSigninPkg = typeof import('@react-native-google-signin/google-signin');
+
+const loadGoogleSignin = (): GoogleSigninPkg | null => {
+  try {
+    // Lazy require để không crash khi mở bằng Expo Go (không có native module RNGoogleSignin)
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('@react-native-google-signin/google-signin') as GoogleSigninPkg;
+  } catch {
+    return null;
+  }
+};
 
 type LoginNavProp = NativeStackNavigationProp<AuthStackParamList, 'Login'>;
 
@@ -126,28 +134,18 @@ export const LoginScreen: React.FC = () => {
     blinkAnim.start();
     return () => blinkAnim.stop();
   }, [logoOpacity, strobeOpacity]);
-  // Google OAuth Hook
-  const [googleRequest, googleResponse, promptGoogleAsync] = Google.useIdTokenAuthRequest(
-    {
-      clientId: AppConfig.GOOGLE_CLIENT_ID,
-      webClientId: AppConfig.GOOGLE_CLIENT_ID,
-      androidClientId: AppConfig.GOOGLE_CLIENT_ID,
-      iosClientId: AppConfig.GOOGLE_CLIENT_ID,
-    },
-    {
-      scheme: 'emergencydispatch',
+  // Configure Native Google Sign-In once on APK / Dev Build
+  useEffect(() => {
+    const mod = loadGoogleSignin();
+    if (!mod) return;
+    try {
+      mod.GoogleSignin.configure({
+        webClientId: AppConfig.GOOGLE_CLIENT_ID,
+      });
+    } catch {
+      // Ignore configuration error on unsupported runtimes
     }
-  );
-
-  // Handle Google OAuth response
-  React.useEffect(() => {
-    if (googleResponse?.type === 'success') {
-      const { id_token } = googleResponse.params;
-      if (id_token) {
-        handleGoogleAuthSuccess(id_token);
-      }
-    }
-  }, [googleResponse]);
+  }, []);
 
   const handleGoogleAuthSuccess = async (idToken: string) => {
     setIsLoading(true);
@@ -173,19 +171,63 @@ export const LoginScreen: React.FC = () => {
 
   const handleGooglePress = async () => {
     const isEn = !i18n.language?.startsWith('vi');
-    try {
-      if (!googleRequest) {
-        Alert.alert(
-          isEn ? 'Google Sign-In' : 'Đăng nhập Google',
-          isEn ? 'Initializing Google OAuth session. Please try again shortly.' : 'Đang khởi tạo phiên làm việc Google OAuth. Vui lòng thử lại sau giây lát.'
-        );
-        return;
-      }
-      await promptGoogleAsync();
-    } catch (err: any) {
+    const mod = loadGoogleSignin();
+    if (!mod) {
       Alert.alert(
-        isEn ? 'Error' : 'Lỗi',
-        err.message || (isEn ? 'Unable to open Google sign-in.' : 'Không thể mở trình đăng nhập Google.')
+        isEn ? 'Google Sign-In' : 'Đăng nhập Google',
+        isEn
+          ? 'Google Sign-In requires the native APK / Dev Build (not supported in Expo Go).'
+          : 'Đăng nhập Google cần chạy trên bản APK / Dev Build (không hỗ trợ trong Expo Go).'
+      );
+      return;
+    }
+
+    const { GoogleSignin, isSuccessResponse, isCancelledResponse, isErrorWithCode, statusCodes } = mod;
+    try {
+      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      try {
+        await GoogleSignin.signOut();
+      } catch {
+        // Ignore if no prior Google session exists
+      }
+
+      const response = await GoogleSignin.signIn();
+      if (isCancelledResponse(response)) return;
+
+      if (isSuccessResponse(response)) {
+        let idToken = response.data.idToken;
+        if (!idToken) {
+          const tokens = await GoogleSignin.getTokens();
+          idToken = tokens.idToken;
+        }
+        if (!idToken) {
+          Alert.alert(
+            isEn ? 'Google Sign-In Failed' : 'Đăng nhập Google thất bại',
+            isEn ? 'Could not retrieve Google ID token.' : 'Không lấy được mã xác thực từ Google.'
+          );
+          return;
+        }
+        await handleGoogleAuthSuccess(idToken);
+      }
+    } catch (err: any) {
+      if (isErrorWithCode(err)) {
+        if (err.code === statusCodes.SIGN_IN_CANCELLED || err.code === statusCodes.IN_PROGRESS) {
+          return;
+        }
+        if (err.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+          Alert.alert(
+            isEn ? 'Google Play Services' : 'Thiếu Google Play Services',
+            isEn
+              ? 'Google Play Services is unavailable or outdated on this device.'
+              : 'Thiết bị chưa có hoặc cần cập nhật Google Play Services.'
+          );
+          return;
+        }
+      }
+      const detail = err?.code ? `[${err.code}] ${err.message || ''}`.trim() : err?.message;
+      Alert.alert(
+        isEn ? 'Google Sign-In Failed' : 'Đăng nhập Google thất bại',
+        detail || (isEn ? 'Unable to open Google sign-in.' : 'Không thể đăng nhập bằng Google.')
       );
     }
   };

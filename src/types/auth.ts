@@ -59,7 +59,6 @@ export interface UserDto {
   stationId?: string | null;
   stationName?: string | null;
   isEmailVerified: boolean;
-  bloodType?: string | null;
 }
 
 export interface AuthResponseDto {

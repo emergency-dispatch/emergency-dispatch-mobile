@@ -1,4 +1,4 @@
-import { BloodType, IceContact, UserEmergencyProfile } from './profile';
+import { UserEmergencyProfile } from './profile';
 
 /**
  * User DTOs matching EmergencyDispatch.Application.DTOs.User
@@ -15,18 +15,9 @@ export interface UserResponseDto {
   gender?: 'Male' | 'Female' | 'Other' | string | null;
   citizenIdNumber?: string | null;
   address?: string | null;
-  bloodType?: string | null;
-  medicalNotes?: string | null;
-  chronicConditions?: string[];
-  allergies?: string[];
-  currentMedications?: string[];
-  mobilityLimitations?: string[];
   preferredLanguage?: string | null;
   dependentsNote?: string | null;
   householdMembersCount?: number | null;
-  emergencyContactName?: string | null;
-  emergencyContactPhone?: string | null;
-  emergencyContactRelationship?: string | null;
   isEmailVerified: boolean;
   fcmToken?: string | null;
   stationId?: string | null;
@@ -43,55 +34,14 @@ export interface UpdateProfileDto {
   gender?: string | null;
   citizenIdNumber?: string | null;
   address?: string | null;
-  bloodType?: string | null;
-  medicalNotes?: string | null;
-  chronicConditions?: string[] | null;
-  allergies?: string[] | null;
-  currentMedications?: string[] | null;
-  mobilityLimitations?: string[] | null;
   preferredLanguage?: string | null;
   dependentsNote?: string | null;
   householdMembersCount?: number | null;
-  emergencyContactName?: string | null;
-  emergencyContactPhone?: string | null;
-  emergencyContactRelationship?: string | null;
 }
 
 export interface UpdateFcmTokenDto {
   fcmToken: string;
 }
-
-/**
- * BloodType Mappers
- */
-export const mapBloodTypeToBackend = (bt?: BloodType | string | null): string | null => {
-  switch (bt) {
-    case 'A+': return 'A_Positive';
-    case 'A-': return 'A_Negative';
-    case 'B+': return 'B_Positive';
-    case 'B-': return 'B_Negative';
-    case 'AB+': return 'AB_Positive';
-    case 'AB-': return 'AB_Negative';
-    case 'O+': return 'O_Positive';
-    case 'O-': return 'O_Negative';
-    case 'Chưa rõ': return 'Unknown';
-    default: return null;
-  }
-};
-
-export const mapBloodTypeFromBackend = (bt?: string | number | null): BloodType => {
-  if (bt === null || bt === undefined) return 'Chưa rõ';
-  const str = String(bt).toLowerCase();
-  if (str.includes('a_pos') || str === '1' || str === 'a+') return 'A+';
-  if (str.includes('a_neg') || str === '2' || str === 'a-') return 'A-';
-  if (str.includes('b_pos') || str === '3' || str === 'b+') return 'B+';
-  if (str.includes('b_neg') || str === '4' || str === 'b-') return 'B-';
-  if (str.includes('ab_pos') || str === '5' || str === 'ab+') return 'AB+';
-  if (str.includes('ab_neg') || str === '6' || str === 'ab-') return 'AB-';
-  if (str.includes('o_pos') || str === '7' || str === 'o+') return 'O+';
-  if (str.includes('o_neg') || str === '8' || str === 'o-') return 'O-';
-  return 'Chưa rõ';
-};
 
 /**
  * Gender Mappers
@@ -233,19 +183,6 @@ export const mapBackendUserToProfile = (
   dto: UserResponseDto,
   currentProfile?: UserEmergencyProfile
 ): UserEmergencyProfile => {
-  const primaryContact: IceContact[] =
-    dto.emergencyContactPhone || dto.emergencyContactName
-      ? [
-          {
-            id: 'ice_primary',
-            name: dto.emergencyContactName || '',
-            phoneNumber: dto.emergencyContactPhone || '',
-            relationship: dto.emergencyContactRelationship || 'Người thân',
-            isPrimary: true,
-          },
-        ]
-      : [];
-
   return {
     id: dto.id,
     fullName: dto.fullName || '',
@@ -259,21 +196,6 @@ export const mapBackendUserToProfile = (
     isVerified: dto.isEmailVerified,
     updatedAt: dto.updatedAt || dto.createdAt || new Date().toISOString(),
 
-    medicalId: {
-      bloodType: mapBloodTypeFromBackend(dto.bloodType),
-      chronicConditions: Array.isArray(dto.chronicConditions) ? dto.chronicConditions : currentProfile?.medicalId?.chronicConditions || [],
-      allergies: Array.isArray(dto.allergies) ? dto.allergies : currentProfile?.medicalId?.allergies || [],
-      currentMedications: Array.isArray(dto.currentMedications) ? dto.currentMedications : currentProfile?.medicalId?.currentMedications || [],
-      mobilityLimitations: Array.isArray(dto.mobilityLimitations) ? dto.mobilityLimitations : currentProfile?.medicalId?.mobilityLimitations || [],
-      additionalNotes: dto.medicalNotes || '',
-    },
-
-    ice: {
-      autoSendSmsOnSos: currentProfile?.ice?.autoSendSmsOnSos ?? true,
-      contacts: primaryContact.length > 0 ? primaryContact : currentProfile?.ice?.contacts || [],
-      smsTemplate: currentProfile?.ice?.smsTemplate || '',
-    },
-
     specialInfo: {
       preferredLanguage: dto.preferredLanguage || currentProfile?.specialInfo?.preferredLanguage || 'Tiếng Việt',
       dependentsNote: dto.dependentsNote ?? currentProfile?.specialInfo?.dependentsNote ?? '',
@@ -286,8 +208,6 @@ export const mapBackendUserToProfile = (
  * Converts mobile UserEmergencyProfile into backend UpdateProfileDto
  */
 export const mapProfileToUpdateDto = (profile: UserEmergencyProfile): UpdateProfileDto => {
-  const primaryContact = profile.ice?.contacts?.find((c) => c.isPrimary) || profile.ice?.contacts?.[0];
-
   return {
     fullName: profile.fullName || '',
     phoneNumber: profile.phoneNumber || null,
@@ -296,17 +216,8 @@ export const mapProfileToUpdateDto = (profile: UserEmergencyProfile): UpdateProf
     gender: mapGenderToBackend(profile.gender),
     citizenIdNumber: profile.idCardNumber || null,
     address: profile.address || null,
-    bloodType: mapBloodTypeToBackend(profile.medicalId?.bloodType),
-    medicalNotes: profile.medicalId?.additionalNotes || null,
-    chronicConditions: profile.medicalId?.chronicConditions || [],
-    allergies: profile.medicalId?.allergies || [],
-    currentMedications: profile.medicalId?.currentMedications || [],
-    mobilityLimitations: profile.medicalId?.mobilityLimitations || [],
     preferredLanguage: profile.specialInfo?.preferredLanguage || null,
     dependentsNote: profile.specialInfo?.dependentsNote || null,
     householdMembersCount: profile.specialInfo?.householdMembersCount ?? null,
-    emergencyContactName: primaryContact?.name || null,
-    emergencyContactPhone: primaryContact?.phoneNumber || null,
-    emergencyContactRelationship: primaryContact?.relationship || null,
   };
 };

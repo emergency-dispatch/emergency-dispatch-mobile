@@ -19,8 +19,6 @@ export const Endpoints = {
     UPDATE_PROFILE: '/users/me',
     FCM_TOKEN: '/users/fcm-token',
     MY_TEAM: '/users/my-team',
-    ICE_CONTACTS: '/users/ice-contacts',
-    ICE_CONTACT_BY_ID: (id: string) => `/users/ice-contacts/${id}`,
   },
   DISPATCH: {
     MY_ASSIGNMENTS: '/dispatch/my-assignments',

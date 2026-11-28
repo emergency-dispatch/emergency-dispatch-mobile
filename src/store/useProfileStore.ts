@@ -1,10 +1,7 @@
 import { create } from 'zustand';
 import {
   UserEmergencyProfile,
-  MedicalProfile,
-  IceSettings,
   SpecialSpecificInfo,
-  IceContact,
 } from '../types/profile';
 import {
   mapBackendUserToProfile,
@@ -29,21 +26,6 @@ export const INITIAL_PROFILE: UserEmergencyProfile = {
   isVerified: false,
   updatedAt: new Date().toISOString(),
 
-  medicalId: {
-    bloodType: 'Chưa rõ',
-    chronicConditions: [],
-    allergies: [],
-    currentMedications: [],
-    mobilityLimitations: [],
-    additionalNotes: '',
-  },
-
-  ice: {
-    autoSendSmsOnSos: true,
-    contacts: [],
-    smsTemplate: 'KHẨN CẤP: Tôi đang kích hoạt tín hiệu SOS tại toạ độ {GPS_COORDS}. Hãy liên hệ lực lượng cứu hộ khẩn cấp hỗ trợ tôi ngay!',
-  },
-
   specialInfo: {
     preferredLanguage: 'Tiếng Việt',
     dependentsNote: '',
@@ -66,11 +48,6 @@ interface ProfileState {
     dateOfBirth?: string;
     gender?: 'Nam' | 'Nữ' | 'Khác';
   }) => Promise<void>;
-  updateMedicalProfile: (medicalData: Partial<MedicalProfile>) => Promise<void>;
-  updateIceSettings: (iceData: Partial<IceSettings>) => Promise<void>;
-  addIceContact: (contact: Omit<IceContact, 'id'>) => Promise<void>;
-  removeIceContact: (contactId: string) => Promise<void>;
-  toggleAutoSendSms: (enabled: boolean) => Promise<void>;
   updateSpecialInfo: (specialData: Partial<SpecialSpecificInfo>) => Promise<void>;
   registerFcmToken: (fcmToken: string) => Promise<boolean>;
   resetToDefault: () => Promise<void>;
@@ -146,60 +123,6 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
 
   updateIdentity: async (identityData) => {
     await get().updateProfile(identityData);
-  },
-
-  updateMedicalProfile: async (medicalData) => {
-    const current = get().profile;
-    await get().updateProfile({
-      medicalId: {
-        ...current.medicalId,
-        ...medicalData,
-      },
-    });
-  },
-
-  updateIceSettings: async (iceData) => {
-    const current = get().profile;
-    await get().updateProfile({
-      ice: {
-        ...current.ice,
-        ...iceData,
-      },
-    });
-  },
-
-  addIceContact: async (contactData) => {
-    const current = get().profile;
-    const newContact: IceContact = {
-      ...contactData,
-      id: `ice_${Date.now()}`,
-    };
-    await get().updateProfile({
-      ice: {
-        ...current.ice,
-        contacts: [...current.ice.contacts, newContact],
-      },
-    });
-  },
-
-  removeIceContact: async (contactId) => {
-    const current = get().profile;
-    await get().updateProfile({
-      ice: {
-        ...current.ice,
-        contacts: current.ice.contacts.filter((c) => c.id !== contactId),
-      },
-    });
-  },
-
-  toggleAutoSendSms: async (enabled) => {
-    const current = get().profile;
-    await get().updateProfile({
-      ice: {
-        ...current.ice,
-        autoSendSmsOnSos: enabled,
-      },
-    });
   },
 
   updateSpecialInfo: async (specialData) => {

@@ -1389,6 +1389,15 @@ export const SafetyMapScreen: React.FC = () => {
     submittedAudio?: PendingAudioDraft | null
   ) => {
     if (!requireSosAuth(isAuthenticated, navigation as any, t)) return;
+    if (!pendingSosAsset) {
+      Alert.alert(
+        currentLang === 'en' ? 'Scene Photo Required' : 'Bắt buộc có ảnh hiện trường',
+        currentLang === 'en'
+          ? 'Please capture or pick a scene photo before sending SOS.'
+          : 'Vui lòng chụp hoặc chọn ảnh hiện trường trước khi gửi SOS.'
+      );
+      return;
+    }
     setIsSosConfirmModalVisible(false);
     setIsSendingSos(true);
     try {
@@ -1412,10 +1421,17 @@ export const SafetyMapScreen: React.FC = () => {
 
       const activeAudio = submittedAudio ?? pendingSosAudio;
       const [uploadedPhotoUrl, uploadedAudio] = await Promise.all([
-        pendingSosAsset ? mediaService.uploadMedia(pendingSosAsset) : Promise.resolve(null),
+        mediaService.uploadMedia(pendingSosAsset),
         activeAudio?.uri ? mediaService.uploadAudioAttachment(activeAudio) : Promise.resolve(null),
       ]);
-      const mediaUrls: string[] = uploadedPhotoUrl ? [uploadedPhotoUrl] : [];
+      if (!uploadedPhotoUrl) {
+        throw new Error(
+          currentLang === 'en'
+            ? 'Failed to upload required scene photo.'
+            : 'Không thể tải ảnh hiện trường bắt buộc lên hệ thống.'
+        );
+      }
+      const mediaUrls: string[] = [uploadedPhotoUrl];
       const audioAttachments = uploadedAudio ? [uploadedAudio] : [];
 
       const rawPhone = (user?.phone || profile.phoneNumber || '').trim().replace(/[\s.-]/g, '');
@@ -1900,7 +1916,6 @@ export const SafetyMapScreen: React.FC = () => {
           const asset = await mediaService.pickFromLibrary();
           if (asset) setPendingSosAsset(asset);
         }}
-        onRemovePhoto={() => setPendingSosAsset(null)}
       />
 
       {/* SOS Success Modal */}

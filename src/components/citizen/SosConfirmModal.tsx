@@ -58,7 +58,7 @@ interface SosConfirmModalProps {
   ) => void;
   onRetakePhoto: () => void;
   onPickLibrary: () => void;
-  onRemovePhoto: () => void;
+  onRemovePhoto?: () => void;
 }
 
 export const SosConfirmModal: React.FC<SosConfirmModalProps> = ({
@@ -187,6 +187,16 @@ export const SosConfirmModal: React.FC<SosConfirmModalProps> = ({
   };
 
   const handleConfirm = async () => {
+    if (!photoUri) {
+      Alert.alert(
+        isEn ? 'Scene Photo Required' : 'Bắt buộc có ảnh hiện trường',
+        isEn
+          ? 'Please take a scene photo or select one from Library before sending an SOS alert.'
+          : 'Vui lòng chụp ảnh hiện trường hoặc chọn ảnh từ Thư viện trước khi gửi tín hiệu SOS.'
+      );
+      return;
+    }
+
     // Nếu người dân gõ mà không chọn gợi ý thì không được gửi luôn, vì chỉ có chữ, không có toạ độ thì không điều xe được
     if (isAddressDirty) {
       Alert.alert(
@@ -397,19 +407,13 @@ export const SosConfirmModal: React.FC<SosConfirmModalProps> = ({
                       <Images size={14} color="#0F172A" />
                       <Text style={styles.photoActionText}>{isEn ? 'Replace' : 'Đổi ảnh'}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.photoActionBtn, styles.deleteActionBtn]}
-                      onPress={onRemovePhoto}
-                      activeOpacity={0.7}
-                    >
-                      <Trash2 size={14} color="#DC2626" />
-                      <Text style={[styles.photoActionText, { color: '#DC2626' }]}>{isEn ? 'Delete' : 'Xoá'}</Text>
-                    </TouchableOpacity>
                   </View>
                 </View>
               ) : (
                 <View style={styles.emptyPhotoBox}>
-                  <Text style={styles.emptyPhotoTitle}>{isEn ? 'No scene photo yet' : 'Chưa có ảnh hiện trường'}</Text>
+                  <Text style={[styles.emptyPhotoTitle, { color: '#DC2626' }]}>
+                    {isEn ? '* Scene photo is required to send SOS' : '* Bắt buộc có ảnh hiện trường để gửi SOS'}
+                  </Text>
                   <View style={styles.addPhotoButtonsRow}>
                     <TouchableOpacity
                       style={styles.addPhotoBtn}

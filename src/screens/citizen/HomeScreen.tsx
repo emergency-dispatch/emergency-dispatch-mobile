@@ -276,10 +276,6 @@ export const HomeScreen: React.FC = () => {
     }
   };
 
-  const handleRemovePhotoInConfirm = () => {
-    setPendingSosAsset(null);
-  };
-
   const handleConfirmSosDispatch = async (
     note: string,
     eventType?: 'FireExplosion' | 'TrafficAccident',
@@ -287,6 +283,15 @@ export const HomeScreen: React.FC = () => {
     submittedAudio?: PendingAudioDraft | null
   ) => {
     if (!requireSosAuth(isAuthenticated, navigation as any, t)) return;
+    if (!pendingSosAsset) {
+      Alert.alert(
+        currentLang === 'en' ? 'Scene Photo Required' : 'Bắt buộc có ảnh hiện trường',
+        currentLang === 'en'
+          ? 'Please capture or pick a scene photo before sending SOS.'
+          : 'Vui lòng chụp hoặc chọn ảnh hiện trường trước khi gửi SOS.'
+      );
+      return;
+    }
     setIsSosConfirmModalVisible(false);
     setIsSendingSos(true);
     setSosSendingLoadingText(currentLang === 'en' ? 'Verifying rescue service area...' : 'Đang xác thực phạm vi cứu hộ...');
@@ -329,10 +334,17 @@ export const HomeScreen: React.FC = () => {
       }
 
       const [uploadedPhotoUrl, uploadedAudio] = await Promise.all([
-        pendingSosAsset ? mediaService.uploadMedia(pendingSosAsset) : Promise.resolve(null),
+        mediaService.uploadMedia(pendingSosAsset),
         activeAudio?.uri ? mediaService.uploadAudioAttachment(activeAudio) : Promise.resolve(null),
       ]);
-      const mediaUrls: string[] = uploadedPhotoUrl ? [uploadedPhotoUrl] : [];
+      if (!uploadedPhotoUrl) {
+        throw new Error(
+          currentLang === 'en'
+            ? 'Failed to upload required scene photo.'
+            : 'Không thể tải ảnh hiện trường bắt buộc lên hệ thống.'
+        );
+      }
+      const mediaUrls: string[] = [uploadedPhotoUrl];
       const audioAttachments = uploadedAudio ? [uploadedAudio] : [];
 
       setSosSendingLoadingText(
@@ -378,61 +390,6 @@ export const HomeScreen: React.FC = () => {
       setIsSendingSos(false);
     }
   };
-
-  const handleSosSendWithoutMedia = async () => {
-    if (!requireSosAuth(isAuthenticated, navigation as any, t)) return;
-    try {
-      setIsSendingSos(true);
-      setSosSendingLoadingText(
-        currentLang === 'en'
-          ? 'Sending GPS coordinates to emergency dispatch...'
-          : 'Đang gửi toạ độ GPS tới trung tâm cứu hộ khẩn cấp...'
-      );
-      const loc = await useLocationStore.getState().refreshLocation(false);
-
-      const areaCheck = await incidentService.checkOutsideServiceArea(loc.latitude, loc.longitude);
-      if (areaCheck.isOutside) {
-        setIsSendingSos(false);
-        setOutOfAreaInfo({
-          visible: true,
-          areaName: areaCheck.area?.name,
-          radiusKm: areaCheck.area?.radiusKm,
-          distanceOutsideKm: areaCheck.distanceOutsideKm,
-          latitude: loc.latitude,
-          longitude: loc.longitude,
-        });
-        return;
-      }
-
-      const rawPhone = (user?.phone || profile.phoneNumber || '').trim().replace(/[\s.-]/g, '');
-      const validPhone = /^(0|\+84)[35789][0-9]{8}$/.test(rawPhone) ? rawPhone : undefined;
-
-      const created = await incidentService.createIncident({
-        title: t('sos.emergency_sos_title', 'Báo động SOS Khẩn cấp'),
-        description: t('sos.default_description_no_media', 'Người dân đè nút SOS 2s kích hoạt báo động khẩn cấp tức thời (không kèm ảnh).'),
-        latitude: loc.latitude,
-        longitude: loc.longitude,
-        locationAddress: loc.address,
-        reporterName: user?.name || profile.fullName || (currentLang === 'en' ? 'SOS Citizen' : 'Công dân SOS'),
-        reporterPhone: validPhone,
-        mediaUrls: [],
-      });
-      if (created.guestCancellationToken) {
-        await storage.setItem('GUEST_CANCEL_TOKEN_' + created.id, created.guestCancellationToken);
-      }
-      setActiveIncident(created);
-      await recordIncidentId(created.id, created);
-      setIsSosSuccessModalVisible(true);
-    } catch (err: any) {
-      Alert.alert(
-        currentLang === 'en' ? 'SOS Error' : 'Lỗi gửi SOS',
-        err.message || (currentLang === 'en' ? 'Unable to send SOS alert.' : 'Không thể gửi báo động SOS.')
-      );
-    } finally {
-      setIsSendingSos(false);
-    }
-  };
-
 
   return (
     <ScreenContainer
@@ -632,7 +589,6 @@ export const HomeScreen: React.FC = () => {
         onConfirm={handleConfirmSosDispatch}
         onRetakePhoto={handleRetakePhotoInConfirm}
         onPickLibrary={handlePickLibraryInConfirm}
-        onRemovePhoto={handleRemovePhotoInConfirm}
       />
 
       {/* SOS Success Modal Feedback */}

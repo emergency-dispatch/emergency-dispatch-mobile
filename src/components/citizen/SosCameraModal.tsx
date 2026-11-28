@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Modal,
   StyleSheet,
   Text,
@@ -12,9 +13,10 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Camera, Mic, MicOff, RefreshCw, X } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { useMobileAudioRecorder } from '../../hooks/useMobileAudioRecorder';
+import { mediaService } from '../../services/media.service';
 
 export interface SosCameraCaptureResult {
-  photoAsset: { uri: string; fileName: string; mimeType: string } | null;
+  photoAsset: { uri: string; fileName: string; mimeType: string };
   audioUri: string | null;
   audioDurationSeconds: number;
   audioMimeType: string;
@@ -102,38 +104,69 @@ export const SosCameraModal: React.FC<SosCameraModalProps> = ({
     };
   }, [visible]);
 
-  const finishCapture = async (takePhoto: boolean) => {
-    if (isCapturing) return;
+  const handleTakePhoto = async () => {
+    if (isCapturing || !cameraRef.current || !isCameraReady) return;
     setIsCapturing(true);
     try {
-      let photoAsset: SosCameraCaptureResult['photoAsset'] = null;
-      if (takePhoto && cameraRef.current && isCameraReady) {
-        const pic = await cameraRef.current.takePictureAsync({ quality: 0.55 });
-        if (pic?.uri) {
-          photoAsset = {
-            uri: pic.uri,
-            fileName: `sos_${Date.now()}.jpg`,
-            mimeType: 'image/jpeg',
-          };
-        }
+      const pic = await cameraRef.current.takePictureAsync({ quality: 0.55 });
+      if (!pic?.uri) {
+        Alert.alert(
+          isEn ? 'Photo Required' : 'Cần ảnh hiện trường',
+          isEn
+            ? 'Could not capture photo. Please try again or pick one from Library.'
+            : 'Không chụp được ảnh. Vui lòng thử lại hoặc chọn ảnh từ Thư viện.'
+        );
+        return;
       }
       const audio = await stopRecordingSafely();
       onCaptured({
-        photoAsset,
+        photoAsset: {
+          uri: pic.uri,
+          fileName: `sos_${Date.now()}.jpg`,
+          mimeType: 'image/jpeg',
+        },
         audioUri: audio.uri,
         audioDurationSeconds: audio.durationSec,
         audioMimeType: audio.mimeType,
         transcript: audio.transcript,
       });
     } catch {
+      Alert.alert(
+        isEn ? 'Photo Capture Failed' : 'Lỗi chụp ảnh',
+        isEn
+          ? 'Unable to capture scene photo. Please retry or choose from Library.'
+          : 'Không thể chụp ảnh hiện trường. Vui lòng chụp lại hoặc chọn từ Thư viện.'
+      );
+    } finally {
+      setIsCapturing(false);
+    }
+  };
+
+  const handlePickFromLibrary = async () => {
+    if (isCapturing) return;
+    setIsCapturing(true);
+    try {
+      const asset = await mediaService.pickFromLibrary();
+      if (!asset?.uri) return;
       const audio = await stopRecordingSafely();
       onCaptured({
-        photoAsset: null,
+        photoAsset: {
+          uri: asset.uri,
+          fileName: asset.fileName || `sos_${Date.now()}.jpg`,
+          mimeType: asset.mimeType || 'image/jpeg',
+        },
         audioUri: audio.uri,
         audioDurationSeconds: audio.durationSec,
         audioMimeType: audio.mimeType,
         transcript: audio.transcript,
       });
+    } catch {
+      Alert.alert(
+        isEn ? 'Library Error' : 'Lỗi chọn ảnh',
+        isEn
+          ? 'Could not select photo from Library. Please try again.'
+          : 'Không thể chọn ảnh từ Thư viện. Vui lòng thử lại.'
+      );
     } finally {
       setIsCapturing(false);
     }
@@ -227,17 +260,17 @@ export const SosCameraModal: React.FC<SosCameraModalProps> = ({
 
           <Text style={styles.helperText}>
             {isEn
-              ? 'Recording your voice automatically. Tap capture to finish with photo & audio.'
-              : 'Đang tự động ghi âm giọng nói của bạn. Nhấn chụp ảnh để hoàn tất cả ảnh và ghi âm.'}
+              ? 'Scene photo is required for SOS. Capture a photo or pick one from Library.'
+              : 'Bắt buộc có ảnh hiện trường khi gửi SOS. Nhấn chụp ảnh hoặc chọn từ Thư viện.'}
           </Text>
 
           <View style={styles.controlsRow}>
             <TouchableOpacity
               style={styles.secondaryBtn}
-              onPress={() => finishCapture(false)}
+              onPress={handlePickFromLibrary}
               disabled={isCapturing}
             >
-              <Text style={styles.secondaryBtnText}>{isEn ? 'Skip Photo' : 'Bỏ qua ảnh'}</Text>
+              <Text style={styles.secondaryBtnText}>{isEn ? 'Library' : 'Thư viện'}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -245,7 +278,7 @@ export const SosCameraModal: React.FC<SosCameraModalProps> = ({
                 styles.shutterOuter,
                 (!cameraPermission?.granted || !isCameraReady || isCapturing) && styles.shutterDisabled,
               ]}
-              onPress={() => finishCapture(true)}
+              onPress={handleTakePhoto}
               disabled={!cameraPermission?.granted || !isCameraReady || isCapturing}
               activeOpacity={0.8}
             >

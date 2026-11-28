@@ -37,6 +37,8 @@ import {
 } from 'lucide-react-native';
 import { mediaService } from '../../services/media.service';
 
+const BRAND_LOGO = require('../../../assets/brand-logo.png');
+
 const AVATAR_PRESETS = [
   'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80',
   'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=400&auto=format&fit=crop&q=80',
@@ -234,9 +236,12 @@ export const ProfileScreen: React.FC = () => {
         >
           {/* Main Card: Request Login */}
           <View style={styles.unauthCard}>
-            <View style={styles.unauthIconCircle}>
-              <ShieldCheck size={moderateScale(38)} color="#DC2626" />
-            </View>
+            <Image
+              source={BRAND_LOGO}
+              style={styles.unauthBrandLogo}
+              resizeMode="contain"
+              accessibilityLabel="ResQ-AI"
+            />
 
             <Text style={styles.unauthTitle}>{t('profile.unauth_title')}</Text>
             <Text style={styles.unauthDescription}>
@@ -1374,15 +1379,9 @@ const styles = StyleSheet.create({
     elevation: 3,
     marginBottom: verticalScale(16),
   },
-  unauthIconCircle: {
-    width: moderateScale(68),
-    height: moderateScale(68),
-    borderRadius: moderateScale(34),
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1,
-    borderColor: '#FEE2E2',
-    alignItems: 'center',
-    justifyContent: 'center',
+  unauthBrandLogo: {
+    width: moderateScale(164),
+    height: moderateScale(56),
     marginBottom: verticalScale(14),
   },
   unauthTitle: {

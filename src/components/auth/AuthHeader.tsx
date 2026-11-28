@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import {
   View,
   Text,
+  Image,
   StyleSheet,
   TouchableOpacity,
   Animated,
@@ -10,8 +11,10 @@ import {
   ViewStyle,
 } from 'react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
-import { ArrowLeft, ShieldAlert } from 'lucide-react-native';
+import { ArrowLeft } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
+
+const BRAND_LOGO = require('../../../assets/brand-logo.png');
 
 interface AuthHeaderProps {
   title: string;
@@ -104,11 +107,12 @@ export const AuthHeader: React.FC<AuthHeaderProps> = ({
       {/* Main Logo & Branding */}
       {showLogo && (
         <View style={styles.logoContainer}>
-          <View style={styles.iconRing}>
-            <View style={styles.iconCenter}>
-              <ShieldAlert color="#DC2626" size={moderateScale(30)} strokeWidth={2.4} />
-            </View>
-          </View>
+          <Image
+            source={BRAND_LOGO}
+            style={styles.brandLogo}
+            resizeMode="contain"
+            accessibilityLabel="ResQ-AI"
+          />
         </View>
       )}
 
@@ -194,30 +198,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginVertical: verticalScale(8),
   },
-  iconRing: {
-    width: moderateScale(64),
-    height: moderateScale(64),
-    borderRadius: moderateScale(32),
-    backgroundColor: '#FEF2F2',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: '#FECACA',
-  },
-  iconCenter: {
-    width: moderateScale(48),
-    height: moderateScale(48),
-    borderRadius: moderateScale(24),
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
-    elevation: 3,
-    shadowColor: '#DC2626',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
+  brandLogo: {
+    width: moderateScale(168),
+    height: moderateScale(58),
   },
   textContainer: {
     alignItems: 'center',

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Emergency Dispatch",
+    "name": "ResQ-AI",
     "slug": "emergency-dispatch-mobile",
     "scheme": "emergencydispatch",
     "version": "1.0.0",
@@ -12,6 +12,11 @@
     ],
     "jsEngine": "hermes",
     "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFFFFF"
+    },
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
@@ -27,7 +32,7 @@
       "package": "com.emergencydispatch.mobile",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"

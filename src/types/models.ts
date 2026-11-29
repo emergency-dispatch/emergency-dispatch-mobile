@@ -11,6 +11,7 @@ export interface User {
   avatarUrl?: string;
   staffId?: string;
   vehiclePlate?: string;
+  vehicleModel?: string;
   teamName?: string;
   stationId?: string;
   stationName?: string;

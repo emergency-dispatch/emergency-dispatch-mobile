@@ -1111,7 +1111,13 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
           badgeText = isEn ? 'FIRE STATION' : 'TRẠM PCCC';
           badgeClass = 'badge-red';
         } else if (m.type === 'ambulance') {
-          customHtml = '<div class="emergency-marker marker-ambulance">🚑</div>';
+          customHtml = '<div style="position:relative;width:48px;height:48px;cursor:pointer;">' +
+            '<div class="veh-rotate-box" style="position:relative;width:48px;height:48px;">' +
+            '<div style="pointer-events:none;">' + SVG_ICONS.vehAmbulance + '</div>' +
+            '<span style="left:27.5px;top:-1px;width:11px;height:11px;position:absolute;border-radius:50%;pointer-events:none;background:#2563EB;border:2px solid #FFFFFF;box-sizing:border-box;box-shadow:0 1px 2px rgba(0,0,0,0.4);"></span>' +
+            '</div></div>';
+          iconSize = [48, 48];
+          iconAnchor = [24, 24];
           badgeText = isEn ? 'AMBULANCE' : 'XE CỨU THƯƠNG';
           badgeClass = 'badge-blue';
         } else {

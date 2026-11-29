@@ -25,7 +25,7 @@ import {
   Send,
   Flame,
   Car,
-  HelpCircle,
+  ShieldAlert,
   Search,
   Edit2,
   Mic,
@@ -563,7 +563,7 @@ export const SosConfirmModal: React.FC<SosConfirmModalProps> = ({
                     }
                     activeOpacity={0.7}
                   >
-                    <Car size={15} color={reportedEventType === 'TrafficAccident' ? '#2563EB' : '#D97706'} />
+                    <Car size={15} color={reportedEventType === 'TrafficAccident' ? '#EA580C' : '#64748B'} />
                     <Text
                       style={[
                         styles.eventTypeText,
@@ -582,7 +582,7 @@ export const SosConfirmModal: React.FC<SosConfirmModalProps> = ({
                     onPress={() => setReportedEventType(undefined)}
                     activeOpacity={0.7}
                   >
-                    <HelpCircle size={15} color={reportedEventType === undefined ? '#475569' : '#64748B'} />
+                    <ShieldAlert size={15} color={reportedEventType === undefined ? '#0891B2' : '#64748B'} />
                     <Text
                       style={[
                         styles.eventTypeText,
@@ -895,12 +895,12 @@ const styles = StyleSheet.create({
     borderColor: '#F87171',
   },
   eventTypeChipActiveCrash: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#60A5FA',
+    backgroundColor: '#FFF7ED',
+    borderColor: '#FB923C',
   },
   eventTypeChipActiveNeutral: {
-    backgroundColor: '#F8FAFC',
-    borderColor: '#94A3B8',
+    backgroundColor: '#ECFEFF',
+    borderColor: '#67E8F9',
   },
   eventTypeText: {
     fontSize: 12,
@@ -912,11 +912,11 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   eventTypeTextActiveCrash: {
-    color: '#2563EB',
+    color: '#EA580C',
     fontWeight: '800',
   },
   eventTypeTextActiveNeutral: {
-    color: '#334155',
+    color: '#0891B2',
     fontWeight: '800',
   },
   noteSection: {

@@ -33,6 +33,7 @@ import {
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import { EmergencyIncident, MissionStage } from '../../types/dispatch';
 import { SwipeToAction } from './SwipeToAction';
+import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 
 export type IncidentViewMode = 'split' | 'map_expanded' | 'details_expanded';
 
@@ -311,14 +312,19 @@ export const IncidentDetailCard: React.FC<IncidentDetailCardProps> = ({
                   ĐỘI CỨU HỘ CÙNG HIỆN TRƯỜNG ({incident.cooperatingUnits.length})
                 </Text>
               </View>
-              {incident.cooperatingUnits.map((u, idx) => (
-                <View key={idx} style={styles.cooperatingUnitRow}>
-                  <Text style={styles.cooperatingUnitPlate}>{u.rescueUnitPlate || 'Xe cứu hộ'}</Text>
-                  <Text style={styles.cooperatingUnitType}>
-                    • {u.rescueUnitType || 'Cứu hộ'} • Trạng thái: {u.status}
-                  </Text>
-                </View>
-              ))}
+              {incident.cooperatingUnits.map((u, idx) => {
+                const uMeta = resolveVehicleMeta(u.rescueUnitType, u.rescueUnitPlate);
+                const UIcon = uMeta.icon;
+                return (
+                  <View key={idx} style={styles.cooperatingUnitRow}>
+                    <UIcon size={moderateScale(13)} color={uMeta.color} />
+                    <Text style={styles.cooperatingUnitPlate}>{u.rescueUnitPlate || uMeta.label}</Text>
+                    <Text style={styles.cooperatingUnitType}>
+                      • {u.rescueUnitType || uMeta.label} • Trạng thái: {u.status}
+                    </Text>
+                  </View>
+                );
+              })}
             </View>
           )}
 
@@ -358,22 +364,6 @@ export const IncidentDetailCard: React.FC<IncidentDetailCardProps> = ({
           </View>
 
           {/* 3. Patients & Hospital Destination */}
-          <View style={styles.hospitalCard}>
-            <View style={styles.hospitalIconWrap}>
-              <Building2 size={moderateScale(18)} color="#DC2626" />
-            </View>
-            <View style={styles.hospitalTextGroup}>
-              <Text style={styles.hospitalLabel} numberOfLines={1}>
-                BỆNH VIỆN TIẾP NHẬN ĐỀ XUẤT
-              </Text>
-              <Text style={styles.hospitalName} numberOfLines={1}>
-                {incident.recommendedHospital}
-              </Text>
-              <Text style={styles.hospitalDistanceText} numberOfLines={1}>
-                {incident.hospitalDistance}
-              </Text>
-            </View>
-          </View>
         </ScrollView>
       )}
 

@@ -12,6 +12,7 @@ import {
 import { WebView } from 'react-native-webview';
 import { BellRing, CheckCircle2, Navigation, Truck, X } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
+import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 
 export interface MobileRescueAlertPayload {
   id: string;
@@ -120,9 +121,11 @@ export const CitizenRescueAlertModal: React.FC<CitizenRescueAlertModalProps> = (
               <View style={styles.iconBox}>
                 {isDuplicate ? (
                   <BellRing size={20} color="#FFFFFF" />
-                ) : (
-                  <Truck size={20} color="#FFFFFF" />
-                )}
+                ) : (() => {
+                  const vehicleMeta = resolveVehicleMeta(undefined, alert.plateNumber || alert.title);
+                  const VehicleIcon = vehicleMeta.icon;
+                  return <VehicleIcon size={20} color="#FFFFFF" />;
+                })()}
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.eyebrow}>

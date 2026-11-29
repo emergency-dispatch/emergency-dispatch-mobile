@@ -53,6 +53,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { useProfileStore } from '../../store/useProfileStore';
 import { IncidentResponseDto } from '../../types/incident';
 import { requireSosAuth } from '../../utils/sosAuth';
+import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 
 export const SafetyMapScreen: React.FC = () => {
   const { t, i18n } = useTranslation();
@@ -1702,7 +1703,11 @@ export const SafetyMapScreen: React.FC = () => {
             >
               <View style={styles.etaHeaderLeft}>
                 <View style={styles.etaPulseDot} />
-                <Truck size={17} color="#2563EB" strokeWidth={2.4} />
+                {(() => {
+                  const vehicleMeta = resolveVehicleMeta(activeTrackingEta.unitTypeName, activeTrackingEta.plateNumber);
+                  const VehicleIcon = vehicleMeta.icon;
+                  return <VehicleIcon size={17} color={vehicleMeta.color} strokeWidth={2.4} />;
+                })()}
                 <View style={{ flex: 1, marginLeft: 8 }}>
                   <Text style={styles.etaTitle} numberOfLines={1}>
                     {activeTrackingEta.plateNumber

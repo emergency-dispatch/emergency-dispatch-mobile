@@ -13,6 +13,8 @@ export interface MissionItem {
   patientCount?: number;
   destinationHospital?: string;
   notes?: string;
+  vehiclePlate?: string;
+  vehicleModel?: string;
 }
 
 export interface EquipmentCategory {

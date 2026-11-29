@@ -41,6 +41,7 @@ import {
 import { StaffRejectModal } from '../staff/StaffRejectModal';
 import { MapboxView, MapboxViewRef } from '../map/MapboxView';
 import { mapboxService, MapMarkerItem, RoutePoint } from '../../services/mapbox.service';
+import { resolveIncidentCategory, resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 
 interface EmergencyAlertModalProps {
   visible: boolean;
@@ -100,16 +101,31 @@ export const EmergencyAlertModal: React.FC<EmergencyAlertModalProps> = ({
   const pulseBorderAnim = useRef(new Animated.Value(0.4)).current;
   const beaconGlowAnim = useRef(new Animated.Value(1)).current;
 
+  // Resolve category and fleet vehicle meta matching Web FE
+  const categoryMeta = useMemo(
+    () => resolveIncidentCategory(undefined, incident.category || incident.title),
+    [incident.category, incident.title]
+  );
+  const CategoryIcon = categoryMeta.icon;
+
+  const vehicleMeta = useMemo(
+    () => resolveVehicleMeta(undefined, incident.assignedUnit),
+    [incident.assignedUnit]
+  );
+  const VehicleIcon = vehicleMeta.icon;
+
   // Compute markers for Mapbox (Ambulance + Incident location)
   const mapMarkers = useMemo<MapMarkerItem[]>(() => {
     return [
       {
         id: 'origin-ambulance',
-        title: incident.assignedUnit || 'Xe Cứu Thương',
+        title: incident.assignedUnit || vehicleMeta.label,
         description: incident.originCoords?.label || 'Vị trí xe hiện tại',
         latitude: incident.originCoords.latitude,
         longitude: incident.originCoords.longitude,
-        type: 'ambulance',
+        type: 'rescue_unit',
+        unitType: vehicleMeta.code,
+        status: 'enroute',
       },
       {
         id: 'target-incident',
@@ -118,10 +134,11 @@ export const EmergencyAlertModal: React.FC<EmergencyAlertModalProps> = ({
         latitude: incident.targetCoords.latitude,
         longitude: incident.targetCoords.longitude,
         type: 'incident',
+        category: categoryMeta.category,
         severity: 'Critical',
       },
     ];
-  }, [incident]);
+  }, [incident, vehicleMeta, categoryMeta]);
 
   // Fetch actual driving route from OSRM / fallback to linear route
   useEffect(() => {
@@ -271,7 +288,17 @@ export const EmergencyAlertModal: React.FC<EmergencyAlertModalProps> = ({
             </View>
 
             <Text style={styles.incidentTitle}>{incident.title}</Text>
-            <Text style={styles.incidentSubtitle}>{incident.category}</Text>
+            <View style={styles.categoryBadgeRow}>
+              <View style={[styles.categoryBadge, { backgroundColor: `${categoryMeta.color}15`, borderColor: `${categoryMeta.color}35` }]}>
+                <CategoryIcon size={moderateScale(12)} color={categoryMeta.color} />
+                <Text style={[styles.categoryBadgeText, { color: categoryMeta.color }]}>
+                  {categoryMeta.label}
+                </Text>
+              </View>
+              {!!incident.category && incident.category !== categoryMeta.label ? (
+                <Text style={styles.incidentSubtitleDetail}>• {incident.category}</Text>
+              ) : null}
+            </View>
           </View>
 
           {/* Quick Metrics Grid (5 Key Metrics) */}
@@ -317,13 +344,13 @@ export const EmergencyAlertModal: React.FC<EmergencyAlertModalProps> = ({
 
             {/* Metric 4: Assigned Unit */}
             <View style={styles.metricCard}>
-              <View style={[styles.metricIconWrap, { backgroundColor: '#FFFBEB' }]}>
-                <Truck size={moderateScale(16)} color="#D97706" />
+              <View style={[styles.metricIconWrap, { backgroundColor: `${vehicleMeta.color}15` }]}>
+                <VehicleIcon size={moderateScale(16)} color={vehicleMeta.color} />
               </View>
               <View style={styles.metricTextGroup}>
-                <Text style={styles.metricLabel}>XE ĐIỀU ĐỘNG</Text>
+                <Text style={styles.metricLabel}>{vehicleMeta.label.toUpperCase()}</Text>
                 <Text style={styles.metricValueSmall} numberOfLines={1}>
-                  {incident.assignedUnit}
+                  {incident.assignedUnit || vehicleMeta.label}
                 </Text>
               </View>
             </View>
@@ -716,6 +743,31 @@ const styles = StyleSheet.create({
     lineHeight: moderateScale(22),
     letterSpacing: 0.3,
     textTransform: 'uppercase',
+  },
+  categoryBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scale(6),
+    marginTop: verticalScale(6),
+    flexWrap: 'wrap',
+  },
+  categoryBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scale(4),
+    paddingHorizontal: scale(8),
+    paddingVertical: verticalScale(3),
+    borderRadius: moderateScale(6),
+    borderWidth: 1,
+  },
+  categoryBadgeText: {
+    fontSize: moderateScale(11),
+    fontWeight: '800',
+  },
+  incidentSubtitleDetail: {
+    fontSize: moderateScale(12),
+    color: '#64748B',
+    fontWeight: '600',
   },
   incidentSubtitle: {
     fontSize: moderateScale(12),

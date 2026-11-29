@@ -20,6 +20,7 @@ import { MissionStage } from '../../types/dispatch';
 import { MapboxView, MapboxViewRef } from '../map/MapboxView';
 import { mapboxService, MapMarkerItem, RoutePoint, isValidVietnamRoute } from '../../services/mapbox.service';
 import { isCoordinatesInVietnam, DEFAULT_VN_LOCATION } from '../../services/location.service';
+import { resolveIncidentCategory, resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 
 interface IncidentTacticalMapProps {
   currentStage: MissionStage;
@@ -68,28 +69,33 @@ export const IncidentTacticalMap: React.FC<IncidentTacticalMapProps> = ({
       : { latitude: DEFAULT_VN_LOCATION.latitude, longitude: DEFAULT_VN_LOCATION.longitude, label: 'Hiện trường' };
   }, [targetCoords]);
 
-  // Compute map markers (Ambulance + Incident location)
+  // Compute map markers (Rescue unit + Incident location matching Web CAD)
   const mapMarkers = useMemo<MapMarkerItem[]>(() => {
+    const vehicleMeta = resolveVehicleMeta(undefined, assignedUnit);
+    const categoryMeta = resolveIncidentCategory(undefined, incidentTitle);
     return [
       {
         id: 'ambulance-unit',
-        title: assignedUnit || 'Xe Cứu Thương',
+        title: assignedUnit || vehicleMeta.label,
         description: safeOrigin.label || 'Vị trí hiện tại',
         latitude: safeOrigin.latitude,
         longitude: safeOrigin.longitude,
-        type: 'ambulance',
+        type: 'rescue_unit',
+        unitType: vehicleMeta.code,
+        status: currentStage === 'on_scene' ? 'onscene' : 'enroute',
       },
       {
         id: 'incident-site',
-        title: incidentTitle || 'Điểm Sự Cố Tai Nạn',
+        title: incidentTitle || categoryMeta.label,
         description: incidentAddress,
         latitude: safeTarget.latitude,
         longitude: safeTarget.longitude,
         type: 'incident',
+        category: categoryMeta.category,
         severity: 'Critical',
       },
     ];
-  }, [assignedUnit, safeOrigin, incidentTitle, incidentAddress, safeTarget]);
+  }, [assignedUnit, safeOrigin, incidentTitle, incidentAddress, safeTarget, currentStage]);
 
   // Use backend OSRM route trajectory if valid and has detailed path (> 2 points), otherwise fallback to local street route
   useEffect(() => {

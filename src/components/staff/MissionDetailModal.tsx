@@ -26,6 +26,11 @@ import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import { useTranslation } from 'react-i18next';
 import { MissionItem } from '../../types/staff';
 import { useAppStore } from '../../store/useAppStore';
+import {
+  resolveIncidentCategory,
+  INCIDENT_CATEGORY_META,
+  resolveVehicleMeta,
+} from '../../utils/incidentFleetMeta';
 
 interface MissionDetailModalProps {
   visible: boolean;
@@ -42,6 +47,12 @@ export const MissionDetailModal: React.FC<MissionDetailModalProps> = ({
   const { t, i18n } = useTranslation();
 
   if (!mission) return null;
+
+  const categoryMeta = resolveIncidentCategory(undefined, mission.title, mission.address);
+  const CategoryIcon = categoryMeta.icon;
+
+  const vehicleMeta = resolveVehicleMeta(undefined, user?.vehiclePlate || mission.vehicleModel);
+  const VehicleIcon = vehicleMeta.icon;
 
   const formatIncidentTitle = (title?: string | null) => {
     if (!title) return t('staff.emergency_active_title', 'Nhiệm Vụ Cứu Hộ Đã Hoàn Tất');
@@ -155,6 +166,17 @@ export const MissionDetailModal: React.FC<MissionDetailModalProps> = ({
             {/* Mission Hero Banner */}
             <View style={styles.heroBanner}>
               <View style={styles.heroTop}>
+                <View
+                  style={[
+                    styles.categoryBadge,
+                    { backgroundColor: categoryMeta.bgColor, borderColor: categoryMeta.borderColor },
+                  ]}
+                >
+                  <CategoryIcon size={moderateScale(12)} color={categoryMeta.color} />
+                  <Text style={[styles.categoryBadgeText, { color: categoryMeta.color }]}>
+                    {i18n.language?.startsWith('en') ? categoryMeta.labelEn : categoryMeta.label}
+                  </Text>
+                </View>
                 <View style={styles.severityTag}>
                   <Text style={styles.severityTagText}>
                     {mission.severity === 'critical'
@@ -265,9 +287,14 @@ export const MissionDetailModal: React.FC<MissionDetailModalProps> = ({
                 </Text>
               </View>
               <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>{t('staff.lbl_ambulance', 'Xe cấp cứu:')}</Text>
+                <View style={styles.infoLabelGroup}>
+                  <VehicleIcon size={moderateScale(13)} color={vehicleMeta.color} />
+                  <Text style={styles.infoLabel}>
+                    {i18n.language?.startsWith('en') ? `${vehicleMeta.labelEn}:` : `${vehicleMeta.label}:`}
+                  </Text>
+                </View>
                 <Text style={styles.infoValue}>
-                  {user?.vehiclePlate || t('staff.default_vehicle_plate', 'Xe cứu hộ CAD')}
+                  {user?.vehiclePlate || mission.vehicleModel || t('staff.default_vehicle_plate', 'Xe cứu hộ CAD')}
                 </Text>
               </View>
               <View style={styles.infoRow}>
@@ -373,6 +400,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: verticalScale(8),
+    flexWrap: 'wrap',
+    gap: scale(6),
+  },
+  categoryBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: verticalScale(3),
+    paddingHorizontal: scale(8),
+    borderRadius: moderateScale(6),
+    borderWidth: 1,
+    gap: scale(4),
+  },
+  categoryBadgeText: {
+    fontSize: moderateScale(10),
+    fontWeight: '800',
   },
   severityTag: {
     backgroundColor: 'rgba(239, 68, 68, 0.15)',
@@ -506,6 +548,11 @@ const styles = StyleSheet.create({
     paddingVertical: verticalScale(6),
     borderBottomWidth: 1,
     borderBottomColor: '#0F172A',
+  },
+  infoLabelGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scale(5),
   },
   infoLabel: {
     fontSize: moderateScale(11.5),

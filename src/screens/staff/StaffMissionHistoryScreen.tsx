@@ -39,6 +39,7 @@ import { ScreenContainer } from '../../components/layout/ScreenContainer';
 import { staffDispatchService } from '../../services/staffDispatch.service';
 import { DispatchAssignmentResponseDto, CompletionReportDto } from '../../types/dispatch';
 import { useAppStore } from '../../store/useAppStore';
+import { resolveIncidentCategory, resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 
 // Mock sample completed assignments removed; real assignments fetched directly from backend CAD server
 
@@ -495,6 +496,10 @@ export const StaffMissionHistoryScreen: React.FC = () => {
             const durationText = calculateDuration(item.dispatchedAt, item.completedAt);
             const photoCount = report?.evidenceMediaUrls?.length || 0;
             const victimsCount = report?.victimsAssistedCount ?? 1;
+            const itemCategoryMeta = resolveIncidentCategory(undefined, item.incidentTitle);
+            const ItemCategoryIcon = itemCategoryMeta.icon;
+            const itemVehicleMeta = resolveVehicleMeta(undefined, item.rescueUnitPlate || user?.vehicleModel || user?.vehiclePlate);
+            const ItemVehicleIcon = itemVehicleMeta.icon;
 
             return (
               <TouchableOpacity
@@ -505,9 +510,17 @@ export const StaffMissionHistoryScreen: React.FC = () => {
                 {/* Card Top: Incident Code + Badges & Completion Time */}
                 <View style={styles.cardHeader}>
                   <View style={styles.cardHeaderTop}>
-                    <Text style={styles.incidentCodeText} numberOfLines={1}>
-                      {item.incidentCode || `#EM-${item.id.slice(0, 6)}`}
-                    </Text>
+                    <View style={styles.codeAndCategoryWrap}>
+                      <Text style={styles.incidentCodeText} numberOfLines={1}>
+                        {item.incidentCode || `#EM-${item.id.slice(0, 6)}`}
+                      </Text>
+                      <View style={[styles.categoryMiniBadge, { backgroundColor: `${itemCategoryMeta.color}15`, borderColor: `${itemCategoryMeta.color}30` }]}>
+                        <ItemCategoryIcon size={moderateScale(10)} color={itemCategoryMeta.color} />
+                        <Text style={[styles.categoryMiniBadgeText, { color: itemCategoryMeta.color }]}>
+                          {itemCategoryMeta.label}
+                        </Text>
+                      </View>
+                    </View>
                     <View style={styles.reportedBadge}>
                       <CheckCircle2 size={moderateScale(11)} color="#059669" />
                       <Text style={styles.reportedBadgeText}>{t('staff.badge_reported', 'ĐÃ NỘP BÁO CÁO')}</Text>
@@ -568,13 +581,13 @@ export const StaffMissionHistoryScreen: React.FC = () => {
                 {/* Action Footer */}
                 <View style={styles.cardFooter}>
                   <View style={styles.vehicleInfoRow}>
-                    <Truck size={moderateScale(12)} color="#64748B" />
+                    <ItemVehicleIcon size={moderateScale(12)} color={itemVehicleMeta.color} />
                     <Text
                       style={styles.vehicleInfoText}
                       numberOfLines={1}
                       ellipsizeMode="tail"
                     >
-                      {item.rescueUnitPlate || user?.vehiclePlate || t('staff.default_vehicle_plate', 'Xe cứu hộ')} • {formatStationName(item.stationName || user?.stationName)}
+                      {item.rescueUnitPlate || user?.vehiclePlate || itemVehicleMeta.label} • {formatStationName(item.stationName || user?.stationName)}
                     </Text>
                   </View>
 
@@ -592,70 +605,84 @@ export const StaffMissionHistoryScreen: React.FC = () => {
       )}
 
       {/* 5. Full Report Inspection Modal */}
-      {selectedAssignment && (
-        <Modal
-          visible={true}
-          animationType="slide"
-          presentationStyle="pageSheet"
-          onRequestClose={() => setSelectedAssignment(null)}
-        >
-          <View style={styles.modalRoot}>
-            {/* Modal Header */}
-            <View style={styles.modalHeader}>
-              <View style={styles.modalHeaderTitleCol}>
-                <View style={styles.modalBadgeRow}>
-                  <Text style={styles.modalCodeText}>
-                    {selectedAssignment.incidentCode || `#EM-${selectedAssignment.id.slice(0, 6)}`}
-                  </Text>
-                  <View style={styles.modalStatusPill}>
-                    <ShieldCheck size={moderateScale(12)} color="#059669" />
-                    <Text style={styles.modalStatusText}>{t('staff.badge_reported', 'ĐÃ NỘP BÁO CÁO')}</Text>
+      {selectedAssignment && (() => {
+        const selectedCategoryMeta = resolveIncidentCategory(undefined, selectedAssignment.incidentTitle);
+        const SelectedCategoryIcon = selectedCategoryMeta.icon;
+        const selectedVehicleMeta = resolveVehicleMeta(undefined, selectedAssignment.rescueUnitPlate || user?.vehicleModel || user?.vehiclePlate);
+        const SelectedVehicleIcon = selectedVehicleMeta.icon;
+
+        return (
+          <Modal
+            visible={true}
+            animationType="slide"
+            presentationStyle="pageSheet"
+            onRequestClose={() => setSelectedAssignment(null)}
+          >
+            <View style={styles.modalRoot}>
+              {/* Modal Header */}
+              <View style={styles.modalHeader}>
+                <View style={styles.modalHeaderTitleCol}>
+                  <View style={styles.modalBadgeRow}>
+                    <Text style={styles.modalCodeText}>
+                      {selectedAssignment.incidentCode || `#EM-${selectedAssignment.id.slice(0, 6)}`}
+                    </Text>
+                    <View style={styles.modalStatusPill}>
+                      <ShieldCheck size={moderateScale(12)} color="#059669" />
+                      <Text style={styles.modalStatusText}>{t('staff.badge_reported', 'ĐÃ NỘP BÁO CÁO')}</Text>
+                    </View>
                   </View>
+                  <Text style={styles.modalSubText}>
+                    {t('staff.report_modal_sub', 'Biên bản bàn giao hiện trường chính thức đồng bộ máy chủ CAD')}
+                  </Text>
                 </View>
-                <Text style={styles.modalSubText}>
-                  {t('staff.report_modal_sub', 'Biên bản bàn giao hiện trường chính thức đồng bộ máy chủ CAD')}
-                </Text>
+
+                <TouchableOpacity
+                  style={styles.modalCloseBtn}
+                  onPress={() => setSelectedAssignment(null)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <X size={moderateScale(20)} color="#64748B" />
+                </TouchableOpacity>
               </View>
 
-              <TouchableOpacity
-                style={styles.modalCloseBtn}
-                onPress={() => setSelectedAssignment(null)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <X size={moderateScale(20)} color="#64748B" />
-              </TouchableOpacity>
-            </View>
-
-            {/* Modal Scroll Content */}
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.modalScrollContent}>
-              {/* Section 1: Thông tin điều động */}
-              <View style={styles.reportSection}>
-                <Text style={styles.sectionHeaderTitle}>
-                  {t('staff.sec_mission_info', '1. Thông Tin Điều Động Tác Chiến')}
-                </Text>
-
-                <View style={styles.infoCard}>
-                  <Text style={styles.infoIncidentTitle}>
-                    {formatIncidentTitle(selectedAssignment.incidentTitle)}
+              {/* Modal Scroll Content */}
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.modalScrollContent}>
+                {/* Section 1: Thông tin điều động */}
+                <View style={styles.reportSection}>
+                  <Text style={styles.sectionHeaderTitle}>
+                    {t('staff.sec_mission_info', '1. Thông Tin Điều Động Tác Chiến')}
                   </Text>
-                  <View style={styles.infoRow}>
-                    <MapPin size={moderateScale(13)} color="#64748B" />
-                    <Text style={styles.infoRowText}>{formatIncidentAddress(selectedAssignment.incidentAddress)}</Text>
-                  </View>
-                  <View style={styles.infoRow}>
-                    <Truck size={moderateScale(13)} color="#64748B" />
-                    <Text style={styles.infoRowText}>
-                      {selectedAssignment.rescueUnitPlate || user?.vehiclePlate || t('staff.default_vehicle_plate', '51D-1234')} • {formatStationName(selectedAssignment.stationName || user?.stationName)}
+
+                  <View style={styles.infoCard}>
+                    <View style={styles.modalCategoryBadgeRow}>
+                      <View style={[styles.categoryMiniBadge, { backgroundColor: `${selectedCategoryMeta.color}15`, borderColor: `${selectedCategoryMeta.color}30` }]}>
+                        <SelectedCategoryIcon size={moderateScale(11)} color={selectedCategoryMeta.color} />
+                        <Text style={[styles.categoryMiniBadgeText, { color: selectedCategoryMeta.color }]}>
+                          {selectedCategoryMeta.label}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={styles.infoIncidentTitle}>
+                      {formatIncidentTitle(selectedAssignment.incidentTitle)}
                     </Text>
-                  </View>
-                  <View style={styles.infoRow}>
-                    <Clock size={moderateScale(13)} color="#64748B" />
-                    <Text style={styles.infoRowText}>
-                      {t('staff.lbl_completed_time', 'Thời gian hoàn tất')}: {formatDateTime(selectedAssignment.completedAt)}
-                    </Text>
+                    <View style={styles.infoRow}>
+                      <MapPin size={moderateScale(13)} color="#64748B" />
+                      <Text style={styles.infoRowText}>{formatIncidentAddress(selectedAssignment.incidentAddress)}</Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <SelectedVehicleIcon size={moderateScale(13)} color={selectedVehicleMeta.color} />
+                      <Text style={styles.infoRowText}>
+                        {selectedAssignment.rescueUnitPlate || user?.vehiclePlate || selectedVehicleMeta.label} • {formatStationName(selectedAssignment.stationName || user?.stationName)}
+                      </Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <Clock size={moderateScale(13)} color="#64748B" />
+                      <Text style={styles.infoRowText}>
+                        {t('staff.lbl_completed_time', 'Thời gian hoàn tất')}: {formatDateTime(selectedAssignment.completedAt)}
+                      </Text>
+                    </View>
                   </View>
                 </View>
-              </View>
 
               {/* Section 2: Tóm tắt xử lý & Nạn nhân */}
               <View style={styles.reportSection}>
@@ -836,7 +863,8 @@ export const StaffMissionHistoryScreen: React.FC = () => {
             </View>
           </View>
         </Modal>
-      )}
+        );
+      })()}
     </ScreenContainer>
   );
 };
@@ -1014,6 +1042,30 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#DC2626',
     flexShrink: 1,
+  },
+  codeAndCategoryWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scale(6),
+    flex: 1,
+    flexWrap: 'wrap',
+  },
+  categoryMiniBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scale(3),
+    paddingHorizontal: scale(6),
+    paddingVertical: verticalScale(2),
+    borderRadius: moderateScale(4),
+    borderWidth: 1,
+  },
+  categoryMiniBadgeText: {
+    fontSize: moderateScale(9),
+    fontWeight: '800',
+  },
+  modalCategoryBadgeRow: {
+    flexDirection: 'row',
+    marginBottom: verticalScale(6),
   },
   reportedBadge: {
     flexDirection: 'row',

@@ -28,6 +28,7 @@ import { useTranslation } from 'react-i18next';
 import { incidentService } from '../../services/incident.service';
 import { mobileTrackingHub, mobileIncidentHub, MobileHubEvents } from '../../services/signalr.service';
 import type { CitizenTracking, IncidentResponseDto } from '../../types/incident';
+import { resolveIncidentCategory, resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 
 export interface CitizenTrackingModalProps {
   visible: boolean;
@@ -260,6 +261,14 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
     Linking.openURL(`tel:${phone}`).catch(() => { });
   };
 
+  const vehicleMeta = resolveVehicleMeta(tracking?.unitTypeName, tracking?.plateNumber);
+  const VehicleIcon = vehicleMeta.icon;
+  const categoryMeta = resolveIncidentCategory(
+    incidentDetail?.eventType,
+    tracking?.incidentTitle || incidentDetail?.title
+  );
+  const CategoryIcon = categoryMeta.icon;
+
   return (
     <Modal
       visible={visible}
@@ -273,8 +282,8 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
           {/* Header */}
           <View style={styles.modalHeader}>
             <View style={styles.modalHeaderTitleGroup}>
-              <View style={styles.truckIconBadge}>
-                <Truck size={18} color="#DC2626" />
+              <View style={[styles.truckIconBadge, { backgroundColor: `${vehicleMeta.color}15` }]}>
+                <VehicleIcon size={18} color={vehicleMeta.color} />
               </View>
               <View>
                 <Text style={styles.modalTitle}>
@@ -405,7 +414,7 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
                     {/* Rescue Vehicle Info Card */}
                     <View style={styles.infoCard}>
                       <View style={styles.infoCardHeader}>
-                        <Shield size={14} color="#2563EB" />
+                        <VehicleIcon size={14} color={vehicleMeta.color} />
                         <Text style={styles.infoCardTitle}>{isEn ? 'RESCUE VEHICLE' : 'PHƯƠNG TIỆN ỨNG CỨU'}</Text>
                       </View>
                       <View style={styles.infoRow}>
@@ -417,7 +426,7 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
                       <View style={styles.infoRow}>
                         <Text style={styles.infoLabel}>{isEn ? 'Vehicle Type' : 'Chủng loại'}</Text>
                         <Text style={styles.infoValue}>
-                          {tracking?.unitTypeName || (isEn ? 'Rescue / Fire Vehicle' : 'Xe cứu hộ / Chữa cháy')}
+                          {tracking?.unitTypeName || vehicleMeta.label}
                         </Text>
                       </View>
                       <View style={styles.infoRow}>
@@ -431,7 +440,7 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
                 ) : (
                   <View style={styles.infoCard}>
                     <View style={styles.infoCardHeader}>
-                      <Truck size={14} color="#D97706" />
+                      <VehicleIcon size={14} color="#D97706" />
                       <Text style={styles.infoCardTitle}>{isEn ? 'RESCUE DISPATCH' : 'ĐIỀU PHỐI XE CỨU HỘ'}</Text>
                     </View>
                     <Text style={styles.notesText}>

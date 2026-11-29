@@ -164,32 +164,56 @@ export const StaffReportIncidentModal: React.FC<StaffReportIncidentModalProps> =
             <Text style={styles.sectionLabel}>Loại sự cố phát hiện *</Text>
             <View style={styles.typeSelectorRow}>
               <TouchableOpacity
-                style={[styles.typeButton, eventType === 'FireExplosion' && styles.typeButtonActive]}
+                style={[
+                  styles.typeButton,
+                  eventType === 'FireExplosion' && { borderColor: '#DC2626', backgroundColor: '#FEF2F2' },
+                ]}
                 onPress={() => setEventType('FireExplosion')}
               >
                 <Flame size={moderateScale(18)} color={eventType === 'FireExplosion' ? '#DC2626' : '#64748B'} />
-                <Text style={[styles.typeText, eventType === 'FireExplosion' && styles.typeTextActive]}>
+                <Text
+                  style={[
+                    styles.typeText,
+                    eventType === 'FireExplosion' && { color: '#DC2626', fontWeight: '800' },
+                  ]}
+                >
                   Cháy nổ
                 </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.typeButton, eventType === 'TrafficAccident' && styles.typeButtonActive]}
+                style={[
+                  styles.typeButton,
+                  eventType === 'TrafficAccident' && { borderColor: '#F97316', backgroundColor: '#FFF7ED' },
+                ]}
                 onPress={() => setEventType('TrafficAccident')}
               >
-                <Car size={moderateScale(18)} color={eventType === 'TrafficAccident' ? '#DC2626' : '#64748B'} />
-                <Text style={[styles.typeText, eventType === 'TrafficAccident' && styles.typeTextActive]}>
-                  Tai nạn xe
+                <Car size={moderateScale(18)} color={eventType === 'TrafficAccident' ? '#F97316' : '#64748B'} />
+                <Text
+                  style={[
+                    styles.typeText,
+                    eventType === 'TrafficAccident' && { color: '#F97316', fontWeight: '800' },
+                  ]}
+                >
+                  Tai nạn
                 </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.typeButton, eventType === 'Other' && styles.typeButtonActive]}
+                style={[
+                  styles.typeButton,
+                  eventType === 'Other' && { borderColor: '#0891B2', backgroundColor: '#ECFEFF' },
+                ]}
                 onPress={() => setEventType('Other')}
               >
-                <AlertTriangle size={moderateScale(18)} color={eventType === 'Other' ? '#DC2626' : '#64748B'} />
-                <Text style={[styles.typeText, eventType === 'Other' && styles.typeTextActive]}>
-                  Sự cố khác
+                <ShieldAlert size={moderateScale(18)} color={eventType === 'Other' ? '#0891B2' : '#64748B'} />
+                <Text
+                  style={[
+                    styles.typeText,
+                    eventType === 'Other' && { color: '#0891B2', fontWeight: '800' },
+                  ]}
+                >
+                  Khác
                 </Text>
               </TouchableOpacity>
             </View>

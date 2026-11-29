@@ -41,6 +41,7 @@ import {
   MyTeamDto,
   DispatchAssignmentResponseDto,
 } from '../../types/dispatch';
+import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 
 export const StaffProfileScreen: React.FC = () => {
   const navigation = useNavigation();
@@ -137,6 +138,15 @@ export const StaffProfileScreen: React.FC = () => {
       isMounted = false;
     };
   }, [user?.stationId, user?.rescueUnitId, updateUser]);
+
+  // Resolve vehicle meta matching Web FE (Ambulance, FireTruck, HeavyRescueVehicle, etc.)
+  const vehicleMeta = useMemo(() => {
+    return resolveVehicleMeta(
+      rescueUnitDetail?.unitType,
+      rescueUnitDetail?.plateNumber || myTeam?.myTeamRescueUnitPlate || user?.vehiclePlate || user?.vehicleModel
+    );
+  }, [rescueUnitDetail, myTeam, user]);
+  const VehicleIcon = vehicleMeta.icon;
 
   // Helper for crew role display
   const formatCrewRole = (role?: string | null) => {
@@ -309,8 +319,8 @@ export const StaffProfileScreen: React.FC = () => {
         <View style={styles.heroCard}>
           <View style={styles.heroTop}>
             <View style={styles.avatarWrapper}>
-              <View style={styles.avatarPlaceholder}>
-                <Truck size={moderateScale(32)} color="#DC2626" />
+              <View style={[styles.avatarPlaceholder, { backgroundColor: `${vehicleMeta.color}15` }]}>
+                <VehicleIcon size={moderateScale(32)} color={vehicleMeta.color} />
               </View>
               <View style={styles.verifiedBadge}>
                 <ShieldCheck size={moderateScale(12)} color="#FFFFFF" strokeWidth={3} />
@@ -350,8 +360,8 @@ export const StaffProfileScreen: React.FC = () => {
         {/* 3. Assigned Industrial Vehicle & Equipment Card */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
-            <View style={styles.sectionIconWrap}>
-              <Truck size={moderateScale(18)} color="#DC2626" />
+            <View style={[styles.sectionIconWrap, { backgroundColor: `${vehicleMeta.color}15` }]}>
+              <VehicleIcon size={moderateScale(18)} color={vehicleMeta.color} />
             </View>
             <View style={styles.sectionTitleGroup}>
               <Text style={styles.sectionTitle}>{t('staff.vehicle_equipment_title', 'Phương Tiện & Trang Thiết Bị Cứu Hộ')}</Text>
@@ -362,7 +372,7 @@ export const StaffProfileScreen: React.FC = () => {
           <View style={styles.vehicleDetailsBox}>
             <View style={styles.vehiclePlateRow}>
               <Text style={styles.vehicleName}>
-                {rescueUnitDetail?.unitType ? `${t('staff.vehicle_prefix', 'Xe')} ${rescueUnitDetail.unitType}` : t('staff.vehicle_ambulance_icu', 'Xe Cứu Hộ Chuyên Dụng')}
+                {vehicleMeta.label}
               </Text>
               <View style={styles.plateBadge}>
                 <Text style={styles.plateText}>

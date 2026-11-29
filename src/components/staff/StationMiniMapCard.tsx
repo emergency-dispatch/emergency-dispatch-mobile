@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 import { MapboxView } from '../map/MapboxView';
 import { mapboxService, MapMarkerItem } from '../../services/mapbox.service';
 import { useLocationStore } from '../../store/useLocationStore';
+import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 
 interface StationMiniMapCardProps {
   stationName?: string;
@@ -73,6 +74,9 @@ export const StationMiniMapCard: React.FC<StationMiniMapCardProps> = ({
       ? storeAddress
       : t('staff.default_station_address', 'Lô E2a-7, Đường D1, Khu Công Nghệ Cao, TP. Thủ Đức'));
 
+  const vehicleMeta = useMemo(() => resolveVehicleMeta(undefined, vehicleModel), [vehicleModel]);
+  const VehicleIcon = vehicleMeta.icon;
+
   const markers = useMemo<MapMarkerItem[]>(
     () => [
       {
@@ -87,17 +91,18 @@ export const StationMiniMapCard: React.FC<StationMiniMapCardProps> = ({
         plateNumber: vehicleModel,
       },
       {
-        id: 'ambulance-main-pin',
+        id: 'vehicle-main-pin',
         title: vehicleModel,
         description: displayStatus,
         latitude: validLat,
         longitude: validLng,
-        type: 'ambulance',
+        type: 'rescue_unit',
+        unitType: vehicleMeta.code,
         status: 'active',
         plateNumber: vehicleModel,
       },
     ],
-    [stationName, displayAddress, validLat, validLng, vehicleModel, displayStatus]
+    [stationName, displayAddress, validLat, validLng, vehicleModel, displayStatus, vehicleMeta.code]
   );
 
   const staticMapUrl = useMemo(() => {
@@ -212,14 +217,17 @@ export const StationMiniMapCard: React.FC<StationMiniMapCardProps> = ({
       {/* Vehicle Info & Quick Navigate Button */}
       <View style={styles.footerRow}>
         <View style={styles.vehicleInfoGroup}>
-          <Text
-            style={styles.vehicleModelText}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            maxFontSizeMultiplier={1.15}
-          >
-            {vehicleModel}
-          </Text>
+          <View style={styles.vehicleModelRow}>
+            <VehicleIcon size={moderateScale(14)} color={vehicleMeta.color} />
+            <Text
+              style={styles.vehicleModelText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              maxFontSizeMultiplier={1.15}
+            >
+              {vehicleModel}
+            </Text>
+          </View>
           <Text
             style={styles.vehicleStatusText}
             numberOfLines={1}
@@ -395,10 +403,16 @@ const styles = StyleSheet.create({
   vehicleInfoGroup: {
     flex: 1,
   },
+  vehicleModelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scale(5),
+  },
   vehicleModelText: {
     fontSize: moderateScale(11.5),
     fontWeight: '700',
     color: '#0F172A',
+    flexShrink: 1,
   },
   vehicleStatusText: {
     fontSize: moderateScale(10.5),

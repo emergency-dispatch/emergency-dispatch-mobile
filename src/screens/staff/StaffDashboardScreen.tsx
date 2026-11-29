@@ -56,6 +56,7 @@ import { staffDispatchService } from '../../services/staffDispatch.service';
 import { mobileIncidentHub, mobileTrackingHub, MobileHubEvents } from '../../services/signalr.service';
 import { useAppStore } from '../../store/useAppStore';
 import { useLocationStore } from '../../store/useLocationStore';
+import { resolveIncidentCategory } from '../../utils/incidentFleetMeta';
 
 export const StaffDashboardScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -519,60 +520,68 @@ export const StaffDashboardScreen: React.FC = () => {
           />
 
           {/* 2. Shift & Operational Status (Hero Card) */}
-          {dispatchedAssignment ? (
-            /* High-Priority Active Dispatch Banner */
-            <TouchableOpacity
-              activeOpacity={0.88}
-              style={[styles.heroCard, styles.emergencyAlertBannerActive]}
-              onPress={() => setIsEmergencyAlertVisible(true)}
-            >
-              <View style={styles.heroAlertHeader}>
-                <View style={styles.emergencyTag}>
-                  <Flame size={moderateScale(13)} color="#FFFFFF" />
-                  <Text style={styles.emergencyTagText}>{t('staff.active_incident_banner', 'LỆNH ĐIỀU ĐỘNG KHẨN CẤP')}</Text>
+          {dispatchedAssignment ? (() => {
+            const dispatchCatMeta = resolveIncidentCategory(undefined, dispatchedAssignment.incidentTitle);
+            const DispatchCatIcon = dispatchCatMeta.icon;
+            return (
+              /* High-Priority Active Dispatch Banner */
+              <TouchableOpacity
+                activeOpacity={0.88}
+                style={[styles.heroCard, styles.emergencyAlertBannerActive]}
+                onPress={() => setIsEmergencyAlertVisible(true)}
+              >
+                <View style={styles.heroAlertHeader}>
+                  <View style={styles.emergencyTag}>
+                    <DispatchCatIcon size={moderateScale(13)} color="#FFFFFF" />
+                    <Text style={styles.emergencyTagText}>{t('staff.active_incident_banner', 'LỆNH ĐIỀU ĐỘNG KHẨN CẤP')}</Text>
+                  </View>
+                  <View style={styles.liveTimerPill}>
+                    <Text style={styles.liveTimerText}>{t('staff.tap_accept_banner', 'CHẠM TIẾP NHẬN ⚡')}</Text>
+                  </View>
                 </View>
-                <View style={styles.liveTimerPill}>
-                  <Text style={styles.liveTimerText}>{t('staff.tap_accept_banner', 'CHẠM TIẾP NHẬN ⚡')}</Text>
-                </View>
-              </View>
 
-              <Text style={styles.emergencyBannerTitle}>
-                {dispatchedAssignment.incidentTitle || t('staff.dispatched_emergency_title', 'SỰ CỐ KHẨN CẤP CẦN XUẤT KÍCH')}
-              </Text>
-              <Text style={styles.emergencyBannerSub} numberOfLines={2}>
-                📍 {dispatchedAssignment.incidentAddress || t('staff.incident_scene_fallback', 'Hiện trường sự cố')}
-              </Text>
-            </TouchableOpacity>
-          ) : activeMissionAssignment ? (
-            /* Ongoing Active Mission Banner */
-            <TouchableOpacity
-              activeOpacity={0.88}
-              style={[
-                styles.heroCard,
-                { backgroundColor: '#F0FDF4', borderColor: '#10B981' },
-              ]}
-              onPress={handleResumeActiveMission}
-            >
-              <View style={styles.heroAlertHeader}>
-                <View style={[styles.emergencyTag, { backgroundColor: '#059669' }]}>
-                  <Navigation size={moderateScale(13)} color="#FFFFFF" />
-                  <Text style={styles.emergencyTagText}>
-                    {t('staff.status_in_progress', 'ĐANG XỬ LÝ')} ({activeMissionAssignment.status.toUpperCase()})
-                  </Text>
+                <Text style={styles.emergencyBannerTitle}>
+                  {dispatchedAssignment.incidentTitle || t('staff.dispatched_emergency_title', 'SỰ CỐ KHẨN CẤP CẦN XUẤT KÍCH')}
+                </Text>
+                <Text style={styles.emergencyBannerSub} numberOfLines={2}>
+                  📍 {dispatchedAssignment.incidentAddress || t('staff.incident_scene_fallback', 'Hiện trường sự cố')}
+                </Text>
+              </TouchableOpacity>
+            );
+          })() : activeMissionAssignment ? (() => {
+            const activeMissionCatMeta = resolveIncidentCategory(undefined, activeMissionAssignment.incidentTitle);
+            const ActiveMissionCatIcon = activeMissionCatMeta.icon;
+            return (
+              /* Ongoing Active Mission Banner */
+              <TouchableOpacity
+                activeOpacity={0.88}
+                style={[
+                  styles.heroCard,
+                  { backgroundColor: '#F0FDF4', borderColor: '#10B981' },
+                ]}
+                onPress={handleResumeActiveMission}
+              >
+                <View style={styles.heroAlertHeader}>
+                  <View style={[styles.emergencyTag, { backgroundColor: '#059669' }]}>
+                    <ActiveMissionCatIcon size={moderateScale(13)} color="#FFFFFF" />
+                    <Text style={styles.emergencyTagText}>
+                      {t('staff.status_in_progress', 'ĐANG XỬ LÝ')} ({activeMissionAssignment.status.toUpperCase()})
+                    </Text>
+                  </View>
+                  <View style={[styles.liveTimerPill, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
+                    <Text style={[styles.liveTimerText, { color: '#059669' }]}>{t('staff.resume_shift_btn', 'TIẾP TỤC CA TRỰC →')}</Text>
+                  </View>
                 </View>
-                <View style={[styles.liveTimerPill, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
-                  <Text style={[styles.liveTimerText, { color: '#059669' }]}>{t('staff.resume_shift_btn', 'TIẾP TỤC CA TRỰC →')}</Text>
-                </View>
-              </View>
 
-              <Text style={[styles.emergencyBannerTitle, { color: '#065F46' }]}>
-                {activeMissionAssignment.incidentTitle || t('staff.emergency_active_title', 'Nhiệm Vụ Cứu Hộ Đang Diễn Ra')}
-              </Text>
-              <Text style={styles.emergencyBannerSub} numberOfLines={2}>
-                📍 {activeMissionAssignment.incidentAddress || t('staff.emergency_active_sub', 'Hiện trường sự cố')}
-              </Text>
-            </TouchableOpacity>
-          ) : (
+                <Text style={[styles.emergencyBannerTitle, { color: '#065F46' }]}>
+                  {activeMissionAssignment.incidentTitle || t('staff.emergency_active_title', 'Nhiệm Vụ Cứu Hộ Đang Diễn Ra')}
+                </Text>
+                <Text style={styles.emergencyBannerSub} numberOfLines={2}>
+                  📍 {activeMissionAssignment.incidentAddress || t('staff.emergency_active_sub', 'Hiện trường sự cố')}
+                </Text>
+              </TouchableOpacity>
+            );
+          })() : (
             /* Hero Card: Current Station + Prominent Status Toggle */
             <View style={styles.heroCard}>
               <View style={styles.heroTopRow}>

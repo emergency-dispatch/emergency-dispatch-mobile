@@ -34,6 +34,7 @@ import { mediaService } from '../../services/media.service';
 import { equipmentService, EquipmentDto } from '../../services/equipment.service';
 import { useAppStore } from '../../store/useAppStore';
 import { DigitalSignaturePad } from '../common/DigitalSignaturePad';
+import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 
 interface StaffClosureReportModalProps {
   visible: boolean;
@@ -521,14 +522,18 @@ export const StaffClosureReportModal: React.FC<StaffClosureReportModalProps> = (
                 <Text style={styles.sectionLabel}>
                   {t('staff.closure_equipment_label', 'TRANG THIẾT BỊ / VẬT TƯ TIÊU HAO (TÙY CHỌN):')}
                 </Text>
-                {activePlate ? (
-                  <View style={styles.vehiclePlateBadge}>
-                    <Truck size={moderateScale(11)} color="#0284C7" />
-                    <Text style={styles.vehiclePlateText}>
-                      {isEn ? `Vehicle ${activePlate}` : `Xe kíp trực: ${activePlate}`}
-                    </Text>
-                  </View>
-                ) : null}
+                {activePlate ? (() => {
+                  const vehicleMeta = resolveVehicleMeta(undefined, activePlate);
+                  const VehicleIcon = vehicleMeta.icon;
+                  return (
+                    <View style={styles.vehiclePlateBadge}>
+                      <VehicleIcon size={moderateScale(11)} color={vehicleMeta.color} />
+                      <Text style={styles.vehiclePlateText}>
+                        {isEn ? `${vehicleMeta.label} ${activePlate}` : `Xe kíp trực: ${activePlate}`}
+                      </Text>
+                    </View>
+                  );
+                })() : null}
               </View>
 
               {/* Danh mục trang bị trên xe (Chọn nhanh) */}

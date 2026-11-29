@@ -11,6 +11,8 @@ import { IncidentOverviewScreen } from '../screens/staff/IncidentOverviewScreen'
 import { StaffProfileScreen } from '../screens/staff/StaffProfileScreen';
 import { useTranslation } from 'react-i18next';
 import { useResponsive } from '../utils/responsive';
+import { useAppStore } from '../store/useAppStore';
+import { resolveVehicleMeta } from '../utils/incidentFleetMeta';
 
 
 const Tab = createBottomTabNavigator<StaffTabParamList>();
@@ -19,7 +21,11 @@ export const StaffNavigator: React.FC = () => {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const { isSmallDevice, fontScale, moderateScale } = useResponsive();
+  const { user } = useAppStore();
   const bottomInset = insets.bottom;
+
+  const vehicleMeta = resolveVehicleMeta(undefined, user?.vehicleModel || user?.vehiclePlate);
+  const DashboardTabIcon = vehicleMeta.icon;
 
   const paddingBottom = bottomInset > 0 ? bottomInset + (Platform.OS === 'android' ? 4 : 2) : 10;
   const baseHeight = isSmallDevice ? 52 : Platform.OS === 'ios' ? 56 : 60;
@@ -60,7 +66,7 @@ export const StaffNavigator: React.FC = () => {
         options={{
           tabBarLabel: t('staff.tab_dashboard'),
           tabBarIcon: ({ color }) => (
-            <Truck color={color} size={iconSize} strokeWidth={2.4} />
+            <DashboardTabIcon color={color} size={iconSize} strokeWidth={2.4} />
           ),
         }}
       />

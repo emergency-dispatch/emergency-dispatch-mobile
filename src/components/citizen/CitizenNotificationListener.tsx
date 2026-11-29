@@ -18,6 +18,10 @@ import { apiService } from '../../api/client';
 import { Endpoints } from '../../api/endpoints';
 import { incidentService } from '../../services/incident.service';
 import { mobileIncidentHub, MobileHubEvents } from '../../services/signalr.service';
+import {
+  ensureLocalNotificationsReady,
+  presentLocalNotification,
+} from '../../services/localNotification.service';
 import { storage } from '../../services/storage';
 import { useAppStore } from '../../store/useAppStore';
 import i18n from '../../i18n';
@@ -43,46 +47,6 @@ interface AreaBannerPayload {
   message: string;
 }
 
-const ALERT_CHANNEL_ID = 'incident-alerts';
-
-try {
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
-  });
-} catch {
-  // Ignore on platforms without native notifications module
-}
-
-// ponytail: local system notification (fires while app is foreground/background alive); add FCM + google-services.json if delivery when app is force-killed is needed
-async function presentSystemNotification(
-  title: string,
-  body: string,
-  data: Record<string, string | undefined>
-) {
-  if (Platform.OS === 'web') return;
-  try {
-    const perm = await Notifications.getPermissionsAsync();
-    if (perm.status !== 'granted') return;
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title,
-        body,
-        data,
-        sound: 'default',
-        ...(Platform.OS === 'android' ? { channelId: ALERT_CHANNEL_ID } : {}),
-      },
-      trigger: null,
-    });
-  } catch {
-    // Non-blocking fallback: in-app banner & vibration still run
-  }
-}
-
 export const CitizenNotificationListener: React.FC = () => {
   const { user, isAuthenticated } = useAppStore();
   const navigation = useNavigation<any>();
@@ -100,29 +64,7 @@ export const CitizenNotificationListener: React.FC = () => {
   useEffect(() => {
     if (!isCitizen || Platform.OS === 'web') return;
 
-    const setupNotifications = async () => {
-      try {
-        if (Platform.OS === 'android') {
-          await Notifications.setNotificationChannelAsync(ALERT_CHANNEL_ID, {
-            name: (i18n.language || 'vi').startsWith('vi')
-              ? 'Cảnh báo sự cố khẩn cấp'
-              : 'Emergency Incident Alerts',
-            importance: Notifications.AndroidImportance.HIGH,
-            vibrationPattern: [0, 220, 100, 220],
-            lightColor: '#DC2626',
-            sound: 'default',
-          });
-        }
-        const current = await Notifications.getPermissionsAsync();
-        if (current.status !== 'granted') {
-          await Notifications.requestPermissionsAsync();
-        }
-      } catch {
-        // Ignore if user denies or runtime lacks native notifications
-      }
-    };
-
-    void setupNotifications();
+    void ensureLocalNotificationsReady((i18n.language || 'vi').startsWith('vi'));
 
     const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = (response.notification.request.content.data || {}) as Record<string, string | undefined>;
@@ -217,7 +159,7 @@ export const CitizenNotificationListener: React.FC = () => {
         apiService.put(Endpoints.NOTIFICATIONS.READ(markNotifId)).catch(() => {});
       }
       setActiveAlert(payload);
-      void presentSystemNotification(payload.title, payload.message, {
+      void presentLocalNotification(payload.title, payload.message, {
         trackingIncidentId: payload.incidentId || undefined,
       });
     };
@@ -253,7 +195,7 @@ export const CitizenNotificationListener: React.FC = () => {
 
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       setAreaBanner(payload);
-      void presentSystemNotification(
+      void presentLocalNotification(
         (i18n.language || 'vi').startsWith('vi') ? 'Cảnh báo sự cố' : 'Incident alert',
         payload.message,
         {

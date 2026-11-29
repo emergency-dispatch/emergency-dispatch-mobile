@@ -13,6 +13,7 @@ import {
   AppStateStatus,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Notifications from 'expo-notifications';
 import { useNavigation, useIsFocused, useFocusEffect } from '@react-navigation/native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import {
@@ -55,6 +56,10 @@ import {
 import { staffDispatchService } from '../../services/staffDispatch.service';
 import { equipmentService, EquipmentDto } from '../../services/equipment.service';
 import { mobileIncidentHub, mobileTrackingHub, MobileHubEvents } from '../../services/signalr.service';
+import {
+  ensureLocalNotificationsReady,
+  presentLocalNotification,
+} from '../../services/localNotification.service';
 import { useAppStore } from '../../store/useAppStore';
 import { useLocationStore } from '../../store/useLocationStore';
 import { resolveIncidentCategory } from '../../utils/incidentFleetMeta';
@@ -273,7 +278,24 @@ export const StaffDashboardScreen: React.FC = () => {
     return undefined;
   }, [dispatchedIncident, activeMissionAssignment]);
 
-  // Tự động bật màn hình báo động khi có lệnh điều động mới chưa xử lý
+  // Xin quyền thông báo hệ thống + mở lại màn hình báo động khi Staff bấm thông báo trên thanh nofi
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    void ensureLocalNotificationsReady(!i18n.language?.startsWith('en'));
+
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = (response.notification.request.content.data || {}) as Record<string, string | undefined>;
+      if (data.staffAssignmentId) {
+        navigation.navigate('StaffDashboardTab');
+        setIsEmergencyAlertVisible(true);
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [i18n.language, navigation]);
+
+  // Tự động bật màn hình báo động + đẩy thông báo lên thanh nofi khi có lệnh điều động mới chưa xử lý
   useEffect(() => {
     if (
       dispatchedAssignment?.id &&
@@ -282,8 +304,21 @@ export const StaffDashboardScreen: React.FC = () => {
     ) {
       lastAlertedAssignmentIdRef.current = dispatchedAssignment.id;
       setIsEmergencyAlertVisible(true);
+
+      const isEn = i18n.language?.startsWith('en');
+      const code = dispatchedAssignment.incidentCode || `#${(dispatchedAssignment.incidentId || dispatchedAssignment.id).slice(0, 8).toUpperCase()}`;
+      const sceneTitle = dispatchedAssignment.incidentTitle || (isEn ? 'Emergency rescue mission' : 'Nhiệm vụ cứu hộ khẩn cấp');
+      const sceneAddr = dispatchedAssignment.incidentAddress ? ` • ${dispatchedAssignment.incidentAddress}` : '';
+      void presentLocalNotification(
+        isEn ? '🚨 New Mission Assigned!' : '🚨 Lệnh giao nhiệm vụ mới!',
+        `${code} — ${sceneTitle}${sceneAddr}`,
+        {
+          staffAssignmentId: dispatchedAssignment.id,
+          incidentId: dispatchedAssignment.incidentId,
+        }
+      );
     }
-  }, [dispatchedAssignment?.id]);
+  }, [dispatchedAssignment, i18n.language]);
 
   const unreadNotificationsCount = notifications.filter((n) => !n.isRead).length;
 

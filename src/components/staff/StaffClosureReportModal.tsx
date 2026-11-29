@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -33,7 +33,7 @@ import { ResolveAssignmentPayload } from '../../types/dispatch';
 import { mediaService } from '../../services/media.service';
 import { equipmentService, EquipmentDto } from '../../services/equipment.service';
 import { useAppStore } from '../../store/useAppStore';
-import { DigitalSignaturePad } from '../common/DigitalSignaturePad';
+import { DigitalSignaturePad, DigitalSignaturePadRef } from '../common/DigitalSignaturePad';
 import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 
 interface StaffClosureReportModalProps {
@@ -78,6 +78,8 @@ export const StaffClosureReportModal: React.FC<StaffClosureReportModalProps> = (
   const [handoverNotes, setHandoverNotes] = useState('');
   const [isDrawingSignature, setIsDrawingSignature] = useState(false);
   const [signatureData, setSignatureData] = useState<string>('');
+  const [signaturePngDataUrl, setSignaturePngDataUrl] = useState<string>('');
+  const signaturePadRef = useRef<DigitalSignaturePadRef>(null);
 
   const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -288,17 +290,12 @@ export const StaffClosureReportModal: React.FC<StaffClosureReportModalProps> = (
         }
       }
 
-      // Tải chữ ký số thật lên Cloudinary để Web và Mobile cùng hiển thị đúng ảnh
-      let sigUrl = '';
-      try {
-        sigUrl = await mediaService.uploadSignature(signatureData);
-      } catch (sigErr: any) {
-        console.warn('Failed to upload custom signature:', sigErr);
-        sigUrl = 'https://res.cloudinary.com/dignpno2i/image/upload/v1795679018/signatures/cad_digital_signature_verified.png';
-      }
-      if (!sigUrl) {
-        sigUrl = 'https://res.cloudinary.com/dignpno2i/image/upload/v1795679018/signatures/cad_digital_signature_verified.png';
-      }
+      // Chụp ảnh PNG đúng nét chữ ký vừa ký và tải lên Cloudinary qua /api/media/upload
+      const capturedPng =
+        signaturePngDataUrl ||
+        (await signaturePadRef.current?.capturePngDataUrl()) ||
+        signatureData;
+      const sigUrl = await mediaService.uploadSignature(capturedPng);
 
       await onSubmitResolve({
         resolutionSummary: summary.trim(),
@@ -765,10 +762,14 @@ export const StaffClosureReportModal: React.FC<StaffClosureReportModalProps> = (
             {/* 6. Digital Signature of On-Scene Commander / Handover Person */}
             <View style={styles.formSection}>
               <DigitalSignaturePad
+                ref={signaturePadRef}
                 title={t('staff.closure_signature_title', 'CHỮ KÝ SỐ CỦA CHỈ HUY HIỆN TRƯỜNG / NGƯỜI BÀN GIAO')}
                 placeholder={t('staff.closure_signature_placeholder', 'Ký trực tiếp bằng ngón tay vào đây')}
                 onDrawingChange={setIsDrawingSignature}
-                onSignatureChange={(_hasSig, svgStr) => setSignatureData(svgStr)}
+                onSignatureChange={(_hasSig, svgStr, pngUrl) => {
+                  setSignatureData(svgStr);
+                  setSignaturePngDataUrl(pngUrl || '');
+                }}
               />
             </View>
           </ScrollView>

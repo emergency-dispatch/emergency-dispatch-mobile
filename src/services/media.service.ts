@@ -1,7 +1,8 @@
 import * as ImagePicker from 'expo-image-picker';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { getCurrentLanguage } from '../i18n';
 import { apiService } from '../api/client';
+import { rasterizeSignaturePathsToPngDataUrl } from '../utils/signaturePng';
 
 const isEn = () => getCurrentLanguage() === 'en';
 import { Endpoints } from '../api/endpoints';
@@ -187,23 +188,54 @@ export const mediaService = {
   },
 
   /**
-   * POST /api/media/upload-signature — Tải nét vẽ chữ ký SVG/base64 lên Cloudinary dưới dạng PNG thật
+   * POST /api/media/upload — Chuyển nét vẽ chữ ký thật sang ảnh PNG và tải lên Cloudinary qua BE
    */
-  async uploadSignature(svgData: string): Promise<string> {
-    try {
-      const response = await apiService.post<BackendApiResponse<MediaUploadResult>>(
-        Endpoints.MEDIA.UPLOAD_SIGNATURE,
-        { svgData }
-      );
-      if (response.success && response.data?.url) {
-        return response.data.url;
-      }
-    } catch (err: any) {
-      console.warn('POST /api/media/upload-signature unavailable or error:', err?.message);
+  async uploadSignature(signatureInput: string): Promise<string> {
+    const trimmed = (signatureInput || '').trim();
+    if (!trimmed) {
+      throw new Error(isEn() ? 'Signature data is empty.' : 'Chưa có dữ liệu chữ ký.');
     }
 
-    // Fallback: Đảm bảo luôn có URL hợp lệ trên Cloudinary dignpno2i (HTTP 200) để không gián đoạn nộp báo cáo
-    return 'https://res.cloudinary.com/dignpno2i/image/upload/v1795679018/signatures/cad_digital_signature_verified.png';
+    const pngDataUrl = trimmed.startsWith('data:image/png;base64,')
+      ? trimmed
+      : rasterizeSignaturePathsToPngDataUrl(trimmed);
+
+    const fileName = `signature_${Date.now()}.png`;
+    let uploaded: MediaUploadResult;
+
+    if (Platform.OS === 'web') {
+      const blobRes = await fetch(pngDataUrl);
+      const blob = await blobRes.blob();
+      const formData = new FormData();
+      formData.append('file', blob, fileName);
+
+      const response = await apiService.post<BackendApiResponse<MediaUploadResult>>(
+        Endpoints.MEDIA.UPLOAD,
+        formData,
+        {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          transformRequest: (data) => data,
+        }
+      );
+      if (!response.success || !response.data?.url) {
+        throw new Error(
+          response.message || (isEn() ? 'Failed to upload signature.' : 'Tải chữ ký lên máy chủ thất bại.')
+        );
+      }
+      uploaded = response.data;
+    } else {
+      uploaded = await mediaService.uploadMediaAsset({
+        uri: pngDataUrl,
+        fileName,
+        mimeType: 'image/png',
+      });
+    }
+
+    let finalUrl = uploaded.url.trim();
+    if (finalUrl.startsWith('http://')) {
+      finalUrl = `https://${finalUrl.slice('http://'.length)}`;
+    }
+    return finalUrl;
   },
 
   /**

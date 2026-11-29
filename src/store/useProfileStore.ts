@@ -10,6 +10,7 @@ import {
 import { storage } from '../services/storage';
 import { AppConfig } from '../constants/config';
 import { userService } from '../services/user.service';
+import { useAppStore } from './useAppStore';
 
 const STORAGE_KEY = '@emergency_user_profile';
 
@@ -105,16 +106,27 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
     };
     set({ profile: updated });
     await storage.setItem(STORAGE_KEY, updated);
+    useAppStore.getState().updateUser({
+      avatarUrl: updated.avatarUrl,
+      ...(updated.fullName ? { name: updated.fullName } : {}),
+    });
 
     // Sync to backend if authenticated
     try {
       const token = await storage.getItem<string>(AppConfig.STORAGE_KEYS.AUTH_TOKEN);
       if (token && !token.startsWith('demo-token-')) {
         const dto = mapProfileToUpdateDto(updated);
+        if (!dto.fullName.trim()) {
+          dto.fullName = useAppStore.getState().user?.name || updated.email || 'Citizen';
+        }
         const remoteUser = await userService.updateProfile(dto);
         const merged = mapBackendUserToProfile(remoteUser, updated);
         set({ profile: merged });
         await storage.setItem(STORAGE_KEY, merged);
+        useAppStore.getState().updateUser({
+          avatarUrl: merged.avatarUrl,
+          ...(merged.fullName ? { name: merged.fullName } : {}),
+        });
       }
     } catch (err) {
       console.warn('Backend profile update failed, kept local state:', err);

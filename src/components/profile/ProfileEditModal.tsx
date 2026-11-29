@@ -28,6 +28,7 @@ import {
   Images,
 } from 'lucide-react-native';
 import { mediaService } from '../../services/media.service';
+import { Avatar } from '../common';
 import { UserEmergencyProfile } from '../../types/profile';
 
 const AVATAR_PRESETS = [
@@ -445,13 +446,12 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
                       <Text style={styles.label}>{isEn ? 'Profile Photo' : 'Ảnh đại diện'}</Text>
                       <View style={styles.avatarRow}>
                         <View style={styles.avatarPreviewWrap}>
-                          {avatarUrl ? (
-                            <Image source={{ uri: avatarUrl }} style={styles.avatarPreviewImg} />
-                          ) : (
-                            <View style={styles.avatarPreviewPlaceholder}>
-                              <User size={30} color="#94A3B8" />
-                            </View>
-                          )}
+                          <Avatar
+                            url={avatarUrl}
+                            name={fullName || profile.fullName}
+                            size={54}
+                            style={avatarUrl ? styles.avatarPreviewImg : undefined}
+                          />
                           {isUploadingAvatar ? (
                             <View style={styles.avatarOverlayLoading}>
                               <ActivityIndicator size="small" color="#FFFFFF" />
@@ -518,7 +518,7 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
                               avatarUrl === preset && styles.presetItemActive,
                             ]}
                           >
-                            <Image source={{ uri: preset }} style={styles.presetImg} />
+                            <Avatar url={preset} size={38} />
                           </TouchableOpacity>
                         ))}
                       </View>

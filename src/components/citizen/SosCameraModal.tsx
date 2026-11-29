@@ -64,12 +64,18 @@ export const SosCameraModal: React.FC<SosCameraModalProps> = ({
 
   const stopRecordingSafely = useCallback(async () => {
     const draft = await audioRecorder.stopRecording();
+    const latestText = draft?.transcript || audioRecorder.getLatestTranscript();
     if (draft) {
       completedAudioRef.current = {
-        uri: draft.uri,
+        uri: draft.uri || null,
         durationSec: draft.durationSeconds,
         mimeType: draft.mimeType || 'audio/mp4',
-        transcript: draft.transcript,
+        transcript: latestText || completedAudioRef.current.transcript,
+      };
+    } else if (latestText) {
+      completedAudioRef.current = {
+        ...completedAudioRef.current,
+        transcript: latestText,
       };
     }
     return completedAudioRef.current;

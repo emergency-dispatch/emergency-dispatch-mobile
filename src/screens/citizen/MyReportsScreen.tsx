@@ -439,6 +439,7 @@ export const MyReportsScreen: React.FC = () => {
         );
       case IncidentStatus.Dispatched:
       case IncidentStatus.InProgress:
+      case 'Escalated' as any:
         return (
           <View style={[styles.statusBadge, { backgroundColor: 'rgba(220, 38, 38, 0.12)' }]}>
             <AlertTriangle size={13} color="#DC2626" />

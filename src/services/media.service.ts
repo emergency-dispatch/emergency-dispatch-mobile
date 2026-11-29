@@ -169,7 +169,10 @@ export const mediaService = {
     mimeType?: string | null;
   }): Promise<string> {
     const uploaded = await mediaService.uploadMediaAsset(asset);
-    let finalUrl = uploaded.url;
+    let finalUrl = uploaded.url.trim();
+    if (finalUrl.startsWith('http://')) {
+      finalUrl = `https://${finalUrl.slice('http://'.length)}`;
+    }
     // Backend Cloudinary MediaUrlPolicy yêu cầu domain res.cloudinary.com.
     // Nếu BE chạy chế độ mock trả về URL Unsplash, chuyển sang mẫu Cloudinary để không bị chặn 400.
     if (

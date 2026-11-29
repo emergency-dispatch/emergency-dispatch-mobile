@@ -593,19 +593,20 @@ export const ProfileScreen: React.FC = () => {
             </View>
 
             <View style={styles.avatarModalPreviewCenter}>
-              {tempAvatarUrl ? (
-                <Image source={{ uri: tempAvatarUrl }} style={styles.avatarModalBigImg} />
-              ) : (
-                <View style={styles.avatarModalBigPlaceholder}>
-                  <User size={48} color="#94A3B8" />
-                </View>
-              )}
-              {isUploadingAvatar && (
-                <View style={styles.avatarLoadingOverlay}>
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                  <Text style={styles.avatarLoadingText}>{t('profile.avatar_loading')}</Text>
-                </View>
-              )}
+              <View style={styles.avatarModalPreviewBox}>
+                <Avatar
+                  url={tempAvatarUrl}
+                  name={profile.fullName}
+                  size={84}
+                  style={tempAvatarUrl ? styles.avatarModalBigImg : undefined}
+                />
+                {isUploadingAvatar && (
+                  <View style={styles.avatarLoadingOverlay}>
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <Text style={styles.avatarLoadingText}>{t('profile.avatar_loading')}</Text>
+                  </View>
+                )}
+              </View>
             </View>
 
             {/* Direct Upload Buttons: Camera & Library */}
@@ -654,7 +655,7 @@ export const ProfileScreen: React.FC = () => {
                     tempAvatarUrl === preset && styles.avatarModalPresetActive,
                   ]}
                 >
-                  <Image source={{ uri: preset }} style={styles.avatarModalPresetImg} />
+                  <Avatar url={preset} size={44} />
                 </TouchableOpacity>
               ))}
             </View>
@@ -1216,10 +1217,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 16,
   },
-  avatarModalBigImg: {
+  avatarModalPreviewBox: {
     width: 84,
     height: 84,
-    borderRadius: 42,
+    position: 'relative',
+  },
+  avatarModalBigImg: {
     borderWidth: 3,
     borderColor: '#DC2626',
   },

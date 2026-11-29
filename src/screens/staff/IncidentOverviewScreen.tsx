@@ -48,6 +48,7 @@ import {
 } from '../../types/dispatch';
 import { RoutePoint, mapboxService, isValidVietnamRoute } from '../../services/mapbox.service';
 import { locationService, isCoordinatesInVietnam } from '../../services/location.service';
+import { useLocationStore } from '../../store/useLocationStore';
 
 interface IncidentOverviewScreenProps {
   navigation?: any;
@@ -265,14 +266,18 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
       // If no valid tracking route from backend or only fallback straight line (<= 2 points), use fast local routing along streets
       if (!newTrajectory || newTrajectory.length <= 2) {
         try {
+          const curGps = useLocationStore.getState().coords;
+          const hasRealGps = isCoordinatesInVietnam(curGps?.latitude, curGps?.longitude);
           const safeOrigin =
-            activeIncidentData &&
-              isCoordinatesInVietnam(
-                activeIncidentData.originCoords.latitude,
-                activeIncidentData.originCoords.longitude
-              )
-              ? activeIncidentData.originCoords
-              : { latitude: 10.8415, longitude: 106.8098, label: 'FPT Station' };
+            hasRealGps
+              ? { latitude: curGps.latitude, longitude: curGps.longitude, label: 'Vị trí hiện tại' }
+              : activeIncidentData &&
+                isCoordinatesInVietnam(
+                  activeIncidentData.originCoords.latitude,
+                  activeIncidentData.originCoords.longitude
+                )
+                ? activeIncidentData.originCoords
+                : { latitude: 10.8415, longitude: 106.8098, label: 'FPT Station' };
           const safeTarget =
             activeIncidentData &&
               isCoordinatesInVietnam(
@@ -334,7 +339,7 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
 
   // Periodic location telemetry when en_route or on_scene (every 15s)
   useEffect(() => {
-    const unitId = user?.rescueUnitId;
+    const unitId = activeIncidentData?.rescueUnitId || user?.rescueUnitId;
     if (!unitId || (currentStage !== 'en_route' && currentStage !== 'on_scene')) {
       return;
     }
@@ -396,7 +401,7 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
       });
       Alert.alert(
         'Đã Mở Khóa Số Điện Thoại',
-        `Số điện thoại của người báo tin: ${phone}\n(Hành động này đã được ghi nhận vào nhật ký kiểm toán BR-32)`
+        `Số điện thoại của người báo tin: ${phone}`
       );
     } catch (err: any) {
       Alert.alert('Không Thể Mở Khóa', err.message || 'Lỗi khi yêu cầu mở khóa số điện thoại.');

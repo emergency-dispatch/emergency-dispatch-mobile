@@ -29,6 +29,7 @@ export interface EmergencyIncident {
   operatorNotes?: string;
   isPhoneRevealed?: boolean;
   assignmentId?: string;
+  rescueUnitId?: string;
   backendStatus?: BackendDispatchStatus;
   cooperatingUnits?: DispatchAssignmentResponseDto[];
   originCoords: {
@@ -278,6 +279,7 @@ export const mapAssignmentToIncident = (dto: DispatchAssignmentResponseDto): Eme
   return {
     id: dto.incidentId || dto.id,
     assignmentId: dto.id,
+    rescueUnitId: dto.rescueUnitId,
     backendStatus: dto.status,
     code: dto.incidentCode || `#${(dto.incidentId || dto.id).slice(0, 8).toUpperCase()}`,
     severity:
@@ -329,6 +331,7 @@ export interface StationTeamMemberDto {
 export interface MyTeamDto {
   stationId: string;
   stationName: string;
+  stationAddress?: string | null;
   myTeamId?: string | null;
   myTeamName?: string | null;
   myCrewRole?: string | null;

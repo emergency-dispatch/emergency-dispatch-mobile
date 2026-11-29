@@ -55,12 +55,19 @@ import {
 import { staffDispatchService } from '../../services/staffDispatch.service';
 import { mobileIncidentHub, mobileTrackingHub, MobileHubEvents } from '../../services/signalr.service';
 import { useAppStore } from '../../store/useAppStore';
+import { useLocationStore } from '../../store/useLocationStore';
 
 export const StaffDashboardScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const isFocused = useIsFocused();
   const { user, updateUser } = useAppStore();
+  const {
+    coords: gpsCoords,
+    address: gpsAddress,
+    isFetchingLocation: isLocating,
+    refreshLocation,
+  } = useLocationStore();
 
   // Track already handled assignments in this session to prevent duplicate popups
   const handledAssignmentIdsRef = useRef<Set<string>>(new Set());
@@ -135,6 +142,7 @@ export const StaffDashboardScreen: React.FC = () => {
 
     // 1. Initial fetch with force refresh
     loadStaffData(true);
+    refreshLocation();
 
     // 2. Connect SignalR hubs
     mobileIncidentHub.start().catch(() => { });
@@ -186,15 +194,19 @@ export const StaffDashboardScreen: React.FC = () => {
   // Refresh handler
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await loadStaffData(true);
+    await Promise.all([
+      loadStaffData(true),
+      refreshLocation(true),
+    ]);
     setRefreshing(false);
-  }, [loadStaffData]);
+  }, [loadStaffData, refreshLocation]);
 
   // Reload immediately when screen comes into focus
   useFocusEffect(
     useCallback(() => {
       loadStaffData(true);
-    }, [loadStaffData])
+      refreshLocation();
+    }, [loadStaffData, refreshLocation])
   );
 
   // Derived assignments - filter out any already handled in this session
@@ -708,7 +720,11 @@ export const StaffDashboardScreen: React.FC = () => {
           {/* 5. Station & Tactical Mini-Map Card */}
           <StationMiniMapCard
             stationName={`${currentStationName} - ${t('staff.rescue_and_ems', 'Cứu Hộ & Cấp Cứu')}`}
-            stationAddress={t('staff.default_station_address', 'Lô E2a-7, Đường D1, Khu Công Nghệ Cao, TP. Thủ Đức')}
+            stationAddress={
+              gpsAddress && gpsAddress !== 'Đang xác định vị trí...'
+                ? gpsAddress
+                : myTeam?.stationAddress || t('staff.default_station_address', 'Lô E2a-7, Đường D1, Khu Công Nghệ Cao, TP. Thủ Đức')
+            }
             vehicleModel={`${t('staff.vehicle_ambulance_icu', 'Xe Cứu Thương ICU')} #${responderPlate}`}
             vehicleStatus={
               dutyStatus === 'online'
@@ -717,8 +733,9 @@ export const StaffDashboardScreen: React.FC = () => {
                   ? t('staff.vehicle_status_busy', 'Kiểm tra thiết bị & nạp khí SCBA')
                   : t('staff.vehicle_status_off', 'Đã nghỉ ca • Bàn giao xe')
             }
-            latitude={10.8415}
-            longitude={106.8098}
+            latitude={gpsCoords.latitude}
+            longitude={gpsCoords.longitude}
+            isLocating={isLocating}
             onPressNavigateStation={() => setIsNavigateStationModalVisible(true)}
             onPressOpenFullMap={() => navigation.navigate('TacticalMapTab')}
           />

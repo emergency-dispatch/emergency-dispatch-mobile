@@ -17,6 +17,7 @@ import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import { useTranslation } from 'react-i18next';
 import { MapboxView } from '../map/MapboxView';
 import { mapboxService, MapMarkerItem } from '../../services/mapbox.service';
+import { useLocationStore } from '../../store/useLocationStore';
 
 interface StationMiniMapCardProps {
   stationName?: string;
@@ -25,32 +26,59 @@ interface StationMiniMapCardProps {
   vehicleStatus?: string;
   latitude?: number;
   longitude?: number;
+  isLocating?: boolean;
   onPressNavigateStation?: () => void;
   onPressOpenFullMap?: () => void;
 }
 
 export const StationMiniMapCard: React.FC<StationMiniMapCardProps> = ({
   stationName = 'Trạm Cứu hộ Quận 10 - BV Trưng Vương',
-  stationAddress = '201 Lý Thường Kiệt, Phường 7, Quận 10, TP.HCM',
+  stationAddress,
   vehicleModel = 'Xe Cứu Thương ICU Chuyên Dụng #AMB-04',
   vehicleStatus,
-  latitude = 10.8415,
-  longitude = 106.8098,
+  latitude,
+  longitude,
+  isLocating,
   onPressNavigateStation,
   onPressOpenFullMap,
 }) => {
   const { t } = useTranslation();
   const displayStatus = vehicleStatus || t('staff.default_vehicle_status');
 
-  const validLat = latitude && latitude > 8.0 && latitude < 24.0 ? latitude : 10.8415;
-  const validLng = longitude && longitude > 102.0 && longitude < 110.0 ? longitude : 106.8098;
+  // Fallback to real GPS position from global location store
+  const storeCoords = useLocationStore((s) => s.coords);
+  const storeAddress = useLocationStore((s) => s.address);
+  const isFetchingLoc = useLocationStore((s) => s.isFetchingLocation);
+
+  const effectiveLat =
+    latitude && latitude > 8.0 && latitude < 24.0
+      ? latitude
+      : storeCoords.latitude && storeCoords.latitude > 8.0 && storeCoords.latitude < 24.0
+        ? storeCoords.latitude
+        : 10.8415;
+
+  const effectiveLng =
+    longitude && longitude > 102.0 && longitude < 110.0
+      ? longitude
+      : storeCoords.longitude && storeCoords.longitude > 102.0 && storeCoords.longitude < 110.0
+        ? storeCoords.longitude
+        : 106.8098;
+
+  const validLat = effectiveLat;
+  const validLng = effectiveLng;
+
+  const displayAddress =
+    stationAddress ||
+    (storeAddress && storeAddress !== 'Đang xác định vị trí...'
+      ? storeAddress
+      : t('staff.default_station_address', 'Lô E2a-7, Đường D1, Khu Công Nghệ Cao, TP. Thủ Đức'));
 
   const markers = useMemo<MapMarkerItem[]>(
     () => [
       {
         id: 'station-main-pin',
         title: stationName,
-        description: stationAddress,
+        description: displayAddress,
         latitude: validLat,
         longitude: validLng,
         type: 'station',
@@ -69,7 +97,7 @@ export const StationMiniMapCard: React.FC<StationMiniMapCardProps> = ({
         plateNumber: vehicleModel,
       },
     ],
-    [stationName, stationAddress, validLat, validLng, vehicleModel, displayStatus]
+    [stationName, displayAddress, validLat, validLng, vehicleModel, displayStatus]
   );
 
   const staticMapUrl = useMemo(() => {
@@ -107,7 +135,7 @@ export const StationMiniMapCard: React.FC<StationMiniMapCardProps> = ({
               ellipsizeMode="tail"
               maxFontSizeMultiplier={1.15}
             >
-              {stationAddress}
+              {displayAddress}
             </Text>
           </View>
         </View>
@@ -145,14 +173,21 @@ export const StationMiniMapCard: React.FC<StationMiniMapCardProps> = ({
         {/* 4. Floating Map Bottom Badge: Live Status & Open Map Action */}
         <View style={styles.mapBottomBar}>
           <View style={styles.statusPill}>
-            <View style={styles.liveGreenDot} />
+            <View
+              style={[
+                styles.liveGreenDot,
+                (isLocating || isFetchingLoc) && { backgroundColor: '#F59E0B' },
+              ]}
+            />
             <Text
               style={styles.statusPillText}
               numberOfLines={1}
               adjustsFontSizeToFit
               maxFontSizeMultiplier={1.15}
             >
-              {t('staff.live_tracking', 'Đang định vị trực tiếp')}
+              {isLocating || isFetchingLoc
+                ? t('staff.gps_locating', 'Đang cập nhật GPS...')
+                : t('staff.live_tracking', 'Đang định vị trực tiếp')}
             </Text>
           </View>
 

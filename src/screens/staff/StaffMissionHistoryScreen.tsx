@@ -502,16 +502,21 @@ export const StaffMissionHistoryScreen: React.FC = () => {
                 activeOpacity={0.85}
                 onPress={() => setSelectedAssignment(item)}
               >
-                {/* Card Top: Incident Code + Badges */}
+                {/* Card Top: Incident Code + Badges & Completion Time */}
                 <View style={styles.cardHeader}>
-                  <View style={styles.codeRow}>
-                    <Text style={styles.incidentCodeText}>{item.incidentCode || `#EM-${item.id.slice(0, 6)}`}</Text>
+                  <View style={styles.cardHeaderTop}>
+                    <Text style={styles.incidentCodeText} numberOfLines={1}>
+                      {item.incidentCode || `#EM-${item.id.slice(0, 6)}`}
+                    </Text>
                     <View style={styles.reportedBadge}>
                       <CheckCircle2 size={moderateScale(11)} color="#059669" />
                       <Text style={styles.reportedBadgeText}>{t('staff.badge_reported', 'ĐÃ NỘP BÁO CÁO')}</Text>
                     </View>
                   </View>
-                  <Text style={styles.completedTimeText}>{formatDateTime(item.completedAt)}</Text>
+                  <View style={styles.cardHeaderSub}>
+                    <Clock size={moderateScale(11)} color="#64748B" />
+                    <Text style={styles.completedTimeText}>{formatDateTime(item.completedAt)}</Text>
+                  </View>
                 </View>
 
                 {/* Card Title */}
@@ -990,20 +995,25 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   cardHeader: {
+    marginBottom: verticalScale(8),
+  },
+  cardHeaderTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: verticalScale(6),
+    gap: scale(6),
   },
-  codeRow: {
+  cardHeaderSub: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: scale(6),
+    gap: scale(4),
+    marginTop: verticalScale(3),
   },
   incidentCodeText: {
     fontSize: moderateScale(12.5),
     fontWeight: '800',
     color: '#DC2626',
+    flexShrink: 1,
   },
   reportedBadge: {
     flexDirection: 'row',
@@ -1013,6 +1023,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: scale(6),
     paddingVertical: verticalScale(2),
     borderRadius: moderateScale(4),
+    flexShrink: 0,
   },
   reportedBadgeText: {
     fontSize: moderateScale(9),

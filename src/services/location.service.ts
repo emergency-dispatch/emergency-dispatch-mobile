@@ -43,22 +43,26 @@ class LocationService {
         return DEFAULT_VN_LOCATION;
       }
 
-      // Try quick cached GPS position first
+      // Try quick cached GPS position first (only if in Vietnam)
       const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
+      const validLastKnown =
+        lastKnown && isCoordinatesInVietnam(lastKnown.coords.latitude, lastKnown.coords.longitude)
+          ? lastKnown
+          : null;
 
       // Try accurate fix with timeout
-      let position = lastKnown;
+      let position = validLastKnown;
       try {
         const freshPosPromise = Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.Balanced,
         });
-        const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000));
+        const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 10000));
         const fresh = await Promise.race([freshPosPromise, timeoutPromise]);
         if (fresh) {
           position = fresh;
         }
       } catch {
-        // use lastKnown if fresh fails
+        // use validLastKnown if fresh fails
       }
 
       if (!position) {

@@ -27,6 +27,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   ShieldAlert,
+  Clock,
 } from 'lucide-react-native';
 import { ScreenContainer } from '../../components/layout/ScreenContainer';
 import { ConfirmationModal, LanguageSelectorModal } from '../../components/common';
@@ -57,6 +58,7 @@ import { mobileIncidentHub, mobileTrackingHub, MobileHubEvents } from '../../ser
 import { useAppStore } from '../../store/useAppStore';
 import { useLocationStore } from '../../store/useLocationStore';
 import { resolveIncidentCategory } from '../../utils/incidentFleetMeta';
+import { useVehicleCooldown } from '../../hooks/useVehicleCooldown';
 
 export const StaffDashboardScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -156,6 +158,9 @@ export const StaffDashboardScreen: React.FC = () => {
     const unsubAssign = mobileIncidentHub.on(MobileHubEvents.ReceiveAssignmentStatus, () => {
       if (mounted) loadStaffData(true);
     });
+    const unsubUnitStatus = mobileIncidentHub.on(MobileHubEvents.ReceiveRescueUnitStatus, () => {
+      if (mounted) loadStaffData(true);
+    });
     const unsubIncUpdate = mobileIncidentHub.on(MobileHubEvents.ReceiveIncidentUpdate, () => {
       if (mounted) loadStaffData(true);
     });
@@ -184,6 +189,7 @@ export const StaffDashboardScreen: React.FC = () => {
       mounted = false;
       unsubNotif();
       unsubAssign();
+      unsubUnitStatus();
       unsubIncUpdate();
       unsubIncStatus();
       unsubReconnect();
@@ -303,6 +309,17 @@ export const StaffDashboardScreen: React.FC = () => {
   const responderRole = user?.crewRole || 'Medic';
   const responderPlate = user?.vehiclePlate || myTeam?.myTeamRescueUnitPlate || '51B-115.02';
   const currentStationName = myTeam?.stationName || user?.stationName || 'FPT Station';
+  const teamPlatesDisplay =
+    myTeam?.myTeamRescueUnitPlates && myTeam.myTeamRescueUnitPlates.length > 0
+      ? myTeam.myTeamRescueUnitPlates.join(', ')
+      : responderPlate;
+
+  const cooldown = useVehicleCooldown({
+    assignments,
+    myTeam,
+    rescueUnitId: user?.rescueUnitId,
+    vehiclePlate: responderPlate,
+  });
 
   // Duty status toggle handler
   const handleToggleDutyStatus = () => {
@@ -314,6 +331,24 @@ export const StaffDashboardScreen: React.FC = () => {
   };
 
   const getStatusBadgeConfig = () => {
+    if (cooldown.isCoolingDown) {
+      return {
+        label:
+          cooldown.remainingSeconds > 0
+            ? t('staff.status_cooldown_timer', {
+                time: cooldown.formattedTimer,
+                defaultValue: `⏳ Hồi Sức (${cooldown.formattedTimer})`,
+              })
+            : t('staff.status_cooldown_almost', '⏳ Hồi Sức (Sắp xong)'),
+        sub: 'Vehicle CoolDown',
+        bg: '#FFFBEB',
+        border: '#FCD34D',
+        textColor: '#B45309',
+        dotColor: '#D97706',
+        operationalText: t('staff.operational_cooldown', 'Phương tiện đang hồi sức & bảo dưỡng sau nhiệm vụ'),
+      };
+    }
+
     switch (dutyStatus) {
       case 'online':
         return {
@@ -601,43 +636,90 @@ export const StaffDashboardScreen: React.FC = () => {
                 {/* Status Toggle / Indicator: Prominent Pill Badge */}
                 <TouchableOpacity
                   activeOpacity={0.8}
+                  disabled={cooldown.isCoolingDown}
                   style={[
                     styles.statusPillBadge,
                     { backgroundColor: statusConfig.bg, borderColor: statusConfig.border },
                   ]}
                   onPress={handleToggleDutyStatus}
                 >
-                  <Text style={[styles.statusPillText, { color: statusConfig.textColor }]}>
+                  <Text
+                    style={[styles.statusPillText, { color: statusConfig.textColor }]}
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={1.15}
+                  >
                     {statusConfig.label}
                   </Text>
                 </TouchableOpacity>
               </View>
 
-              {/* Actionable High-Contrast Operational Status Row */}
-              <View style={styles.operationalStatusRow}>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  style={styles.operationalBadge}
-                  onPress={() => setIsEmergencyAlertVisible(true)}
-                >
-                  <Radio size={moderateScale(13)} color={statusConfig.dotColor} />
-                  <Text style={[styles.operationalText, { color: statusConfig.textColor }]}>
-                    {statusConfig.operationalText}
-                  </Text>
-                </TouchableOpacity>
+              {/* BR-27: Thời gian hồi sức xe (CoolDown) sau khi nộp biên bản nghiệm thu */}
+              {cooldown.isCoolingDown ? (
+                <View style={styles.cooldownBanner}>
+                  <View style={styles.cooldownHeaderRow}>
+                    <View style={styles.cooldownTitleWrap}>
+                      <Clock size={moderateScale(15)} color="#D97706" />
+                      <Text
+                        style={styles.cooldownTitleText}
+                        numberOfLines={2}
+                        maxFontSizeMultiplier={1.15}
+                      >
+                        {t('staff.cooldown_banner_title', 'Phương Tiện Đang Trong Thời Gian Hồi Sức')}
+                      </Text>
+                    </View>
+                    <View style={styles.cooldownTimerPill}>
+                      <Text style={styles.cooldownTimerText} maxFontSizeMultiplier={1.15}>
+                        {cooldown.remainingSeconds > 0
+                          ? cooldown.formattedTimer
+                          : t('staff.cooldown_almost_done', 'Sắp xong')}
+                      </Text>
+                    </View>
+                  </View>
 
-                {/* Subtle Debug / Simulation Trigger */}
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  style={styles.subtleDebugBtn}
-                  onPress={() => setIsEmergencyAlertVisible(true)}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessible={true}
-                  accessibilityLabel="Mô phỏng thử nghiệm điều phối"
-                >
-                  <Sparkles size={moderateScale(14)} color="#DC2626" />
-                </TouchableOpacity>
-              </View>
+                  <Text style={styles.cooldownDescText} maxFontSizeMultiplier={1.15}>
+                    {t('staff.cooldown_banner_desc', {
+                      plates: teamPlatesDisplay,
+                      minutes: Math.max(1, Math.round(cooldown.totalSeconds / 60)),
+                      defaultValue: `Sau khi hoàn tất nghiệm thu ca sự cố, phương tiện (${teamPlatesDisplay}) bước vào ${Math.max(1, Math.round(cooldown.totalSeconds / 60))} phút hồi sức để bảo dưỡng trang bị, nạp dưỡng khí và kiểm tra sẵn sàng trước khi CAD phát lệnh mới.`,
+                    })}
+                  </Text>
+
+                  <View style={styles.cooldownProgressTrack}>
+                    <View
+                      style={[
+                        styles.cooldownProgressFill,
+                        { width: `${Math.round(cooldown.progress * 100)}%` },
+                      ]}
+                    />
+                  </View>
+                </View>
+              ) : (
+                /* Actionable High-Contrast Operational Status Row */
+                <View style={styles.operationalStatusRow}>
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    style={styles.operationalBadge}
+                    onPress={() => setIsEmergencyAlertVisible(true)}
+                  >
+                    <Radio size={moderateScale(13)} color={statusConfig.dotColor} />
+                    <Text style={[styles.operationalText, { color: statusConfig.textColor }]}>
+                      {statusConfig.operationalText}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {/* Subtle Debug / Simulation Trigger */}
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    style={styles.subtleDebugBtn}
+                    onPress={() => setIsEmergencyAlertVisible(true)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessible={true}
+                    accessibilityLabel="Mô phỏng thử nghiệm điều phối"
+                  >
+                    <Sparkles size={moderateScale(14)} color="#DC2626" />
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
           )}
 
@@ -736,11 +818,20 @@ export const StaffDashboardScreen: React.FC = () => {
             }
             vehicleModel={`${t('staff.vehicle_ambulance_icu', 'Xe Cứu Thương ICU')} #${responderPlate}`}
             vehicleStatus={
-              dutyStatus === 'online'
-                ? t('staff.vehicle_status_ready', 'Đang trực tại trạm • Sẵn sàng xuất kích')
-                : dutyStatus === 'busy'
-                  ? t('staff.vehicle_status_busy', 'Kiểm tra thiết bị & nạp khí SCBA')
-                  : t('staff.vehicle_status_off', 'Đã nghỉ ca • Bàn giao xe')
+              cooldown.isCoolingDown
+                ? cooldown.remainingSeconds > 0
+                  ? t('staff.vehicle_status_cooldown', {
+                      time: cooldown.formattedTimer,
+                      defaultValue: `Đang hồi sức tại trạm • Còn ${cooldown.formattedTimer}`,
+                    })
+                  : t('staff.vehicle_status_cooldown_almost', 'Đang hồi sức tại trạm • Sắp sẵn sàng')
+                : cooldown.normalizedVehicleStatus === 'Maintenance'
+                  ? t('staff.vehicle_status_maintenance', 'Đang bảo trì kỹ thuật • Tạm ngưng điều phối')
+                  : dutyStatus === 'online'
+                    ? t('staff.vehicle_status_ready', 'Đang trực tại trạm • Sẵn sàng xuất kích')
+                    : dutyStatus === 'busy'
+                      ? t('staff.vehicle_status_busy', 'Kiểm tra thiết bị & nạp khí SCBA')
+                      : t('staff.vehicle_status_off', 'Đã nghỉ ca • Bàn giao xe')
             }
             latitude={gpsCoords.latitude}
             longitude={gpsCoords.longitude}
@@ -1000,6 +1091,66 @@ const styles = StyleSheet.create({
   operationalText: {
     fontSize: moderateScale(11.5),
     fontWeight: '600',
+  },
+  cooldownBanner: {
+    marginTop: verticalScale(12),
+    padding: moderateScale(12),
+    borderRadius: moderateScale(12),
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    gap: verticalScale(8),
+  },
+  cooldownHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: scale(8),
+  },
+  cooldownTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scale(6),
+    flex: 1,
+    minWidth: 0,
+  },
+  cooldownTitleText: {
+    fontSize: moderateScale(12),
+    fontWeight: '800',
+    color: '#92400E',
+    flexShrink: 1,
+  },
+  cooldownTimerPill: {
+    backgroundColor: '#FDE68A',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    borderRadius: moderateScale(8),
+    paddingHorizontal: scale(8),
+    paddingVertical: verticalScale(3),
+    flexShrink: 0,
+  },
+  cooldownTimerText: {
+    fontSize: moderateScale(12),
+    fontWeight: '900',
+    color: '#78350F',
+    fontVariant: ['tabular-nums'],
+  },
+  cooldownDescText: {
+    fontSize: moderateScale(11),
+    lineHeight: moderateScale(16),
+    color: '#92400E',
+  },
+  cooldownProgressTrack: {
+    width: '100%',
+    height: verticalScale(6),
+    backgroundColor: '#FDE68A',
+    borderRadius: moderateScale(99),
+    overflow: 'hidden',
+  },
+  cooldownProgressFill: {
+    height: '100%',
+    backgroundColor: '#D97706',
+    borderRadius: moderateScale(99),
   },
   subtleDebugBtn: {
     padding: moderateScale(4),

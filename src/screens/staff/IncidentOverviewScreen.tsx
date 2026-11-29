@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   ArrowRight,
   RefreshCw,
+  Clock,
   Navigation as NavigationIcon,
 } from 'lucide-react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
@@ -43,12 +44,14 @@ import {
   EmergencyIncident,
   MissionStage,
   ResolveAssignmentPayload,
+  DispatchAssignmentResponseDto,
   mapBackendStatusToStage,
   mapAssignmentToIncident,
 } from '../../types/dispatch';
 import { RoutePoint, mapboxService, isValidVietnamRoute } from '../../services/mapbox.service';
 import { locationService, isCoordinatesInVietnam } from '../../services/location.service';
 import { useLocationStore } from '../../store/useLocationStore';
+import { markVehicleCooldownStarted, useVehicleCooldown } from '../../hooks/useVehicleCooldown';
 
 interface IncidentOverviewScreenProps {
   navigation?: any;
@@ -77,6 +80,7 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
 
   // Active Incident Data state (null if no active mission)
   const [activeIncidentData, setActiveIncidentData] = useState<EmergencyIncident | null>(passedIncident);
+  const [allAssignments, setAllAssignments] = useState<DispatchAssignmentResponseDto[]>([]);
   const [isLoadingActiveMission, setIsLoadingActiveMission] = useState<boolean>(!passedIncident);
 
   const [routeTrajectory, setRouteTrajectory] = useState<RoutePoint[]>([]);
@@ -87,6 +91,11 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
     : 'accepted';
   const [currentStage, setCurrentStage] = useState<MissionStage>(initialStage);
   const user = useAppStore((s) => s.user);
+  const cooldown = useVehicleCooldown({
+    assignments: allAssignments,
+    rescueUnitId: user?.rescueUnitId,
+    vehiclePlate: user?.vehiclePlate,
+  });
 
   // Throttling & Caching references to avoid freezing the UI on tab switch
   const lastCheckTimeRef = useRef<number>(0);
@@ -108,6 +117,7 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
 
     try {
       const myAssignments = await staffDispatchService.getMyAssignments(isForced);
+      setAllAssignments(myAssignments);
       const activeAssign = myAssignments.find(
         (a) =>
           a.status === 'Accepted' ||
@@ -505,6 +515,10 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
     try {
       await staffDispatchService.resolveAssignment(targetId, payload);
       staffDispatchService.invalidateCache();
+      markVehicleCooldownStarted(
+        activeIncidentData?.rescueUnitId || user?.rescueUnitId,
+        activeIncidentData?.vehiclePlate || user?.vehiclePlate
+      );
       setCurrentStage('completed');
       if (activeIncidentData?.id) {
         AsyncStorage.setItem(`@mission_stage_${activeIncidentData.id}`, 'completed').catch(() => { });
@@ -564,9 +578,37 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
               <ArrowLeft size={moderateScale(18)} color="#0F172A" />
             </TouchableOpacity>
 
-            <View style={styles.standbyBadge}>
-              <View style={styles.standbyDot} />
-              <Text style={styles.standbyBadgeText} numberOfLines={1}>{t('staff.standby_badge', 'TRỰC SẴN SÀNG')}</Text>
+            <View
+              style={[
+                styles.standbyBadge,
+                cooldown.isCoolingDown && {
+                  backgroundColor: '#FFFBEB',
+                  borderColor: '#F59E0B',
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.standbyDot,
+                  cooldown.isCoolingDown && { backgroundColor: '#D97706' },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.standbyBadgeText,
+                  cooldown.isCoolingDown && { color: '#B45309' },
+                ]}
+                numberOfLines={1}
+              >
+                {cooldown.isCoolingDown
+                  ? cooldown.remainingSeconds > 0
+                    ? t('staff.standby_cooldown_badge', {
+                        time: cooldown.formattedTimer,
+                        defaultValue: `HỒI SỨC XE (${cooldown.formattedTimer})`,
+                      })
+                    : t('staff.standby_cooldown_almost', 'HỒI SỨC XE (SẮP XONG)')
+                  : t('staff.standby_badge', 'TRỰC SẴN SÀNG')}
+              </Text>
             </View>
 
             <TouchableOpacity
@@ -587,22 +629,71 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
             showsVerticalScrollIndicator={false}
           >
             {/* Visual Icon with soft rings */}
-            <View style={styles.emptyIconOuterRing}>
-              <View style={styles.emptyIconCircle}>
-                <ShieldCheck size={moderateScale(44)} color="#10B981" />
+            <View
+              style={[
+                styles.emptyIconOuterRing,
+                cooldown.isCoolingDown && {
+                  backgroundColor: '#FFFBEB',
+                  borderColor: '#FDE68A',
+                  shadowColor: '#D97706',
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.emptyIconCircle,
+                  cooldown.isCoolingDown && {
+                    backgroundColor: '#FEF3C7',
+                    borderColor: '#FCD34D',
+                  },
+                ]}
+              >
+                {cooldown.isCoolingDown ? (
+                  <Clock size={moderateScale(44)} color="#D97706" />
+                ) : (
+                  <ShieldCheck size={moderateScale(44)} color="#10B981" />
+                )}
               </View>
             </View>
 
-            <Text style={styles.emptyTitle}>{t('staff.no_incident_title', 'Không Có Sự Cố Cần Xử Lý')}</Text>
+            <Text style={styles.emptyTitle}>
+              {cooldown.isCoolingDown
+                ? t('staff.cooldown_banner_title', 'Phương Tiện Đang Trong Thời Gian Hồi Sức')
+                : t('staff.no_incident_title', 'Không Có Sự Cố Cần Xử Lý')}
+            </Text>
             <Text style={styles.emptySubtitle}>
-              {t('staff.no_incident_desc', 'Hiện tại không có ca cấp cứu hoặc lệnh điều động nào được giao cho bạn hoặc kíp trực. Hệ thống CAD sẽ tự động phát tín hiệu chuông khẩn cấp và hiển thị bản đồ lộ trình ngay khi có lệnh mới.')}
+              {cooldown.isCoolingDown
+                ? t('staff.cooldown_empty_desc', {
+                    time: cooldown.remainingSeconds > 0 ? cooldown.formattedTimer : '00:00',
+                    defaultValue: `Xe kíp trực vừa hoàn thành nhiệm vụ và đang trong giai đoạn hồi sức (${cooldown.remainingSeconds > 0 ? cooldown.formattedTimer : 'sắp xong'}) để bảo dưỡng trang bị trước khi sẵn sàng nhận lệnh mới.`,
+                  })
+                : t('staff.no_incident_desc', 'Hiện tại không có ca cấp cứu hoặc lệnh điều động nào được giao cho bạn hoặc kíp trực. Hệ thống CAD sẽ tự động phát tín hiệu chuông khẩn cấp và hiển thị bản đồ lộ trình ngay khi có lệnh mới.')}
             </Text>
 
             {/* CAD Standby Status Card */}
             <View style={styles.cadStatusBox}>
               <View style={styles.cadStatusHeader}>
-                <View style={styles.standbyDot} />
-                <Text style={styles.cadStatusHeaderText}>{t('staff.cad_ready_badge', 'KÍP TRỰC SẴN SÀNG NHẬN LỆNH')}</Text>
+                <View
+                  style={[
+                    styles.standbyDot,
+                    cooldown.isCoolingDown && { backgroundColor: '#D97706' },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.cadStatusHeaderText,
+                    cooldown.isCoolingDown && { color: '#B45309' },
+                  ]}
+                >
+                  {cooldown.isCoolingDown
+                    ? cooldown.remainingSeconds > 0
+                      ? t('staff.cad_cooldown_badge', {
+                          time: cooldown.formattedTimer,
+                          defaultValue: `ĐANG HỒI SỨC XE • CÒN ${cooldown.formattedTimer}`,
+                        })
+                      : t('staff.cad_cooldown_almost', 'ĐANG HỒI SỨC XE • SẮP SẴN SÀNG')
+                    : t('staff.cad_ready_badge', 'KÍP TRỰC SẴN SÀNG NHẬN LỆNH')}
+                </Text>
               </View>
 
               <View style={styles.cadDivider} />

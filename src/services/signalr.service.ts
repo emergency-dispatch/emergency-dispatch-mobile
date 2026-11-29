@@ -287,6 +287,7 @@ AppState.addEventListener('change', (state: AppStateStatus) => {
 
 export const MobileHubEvents = {
   ReceiveRescueUnitLocation: 'ReceiveRescueUnitLocation',
+  ReceiveRescueUnitStatus: 'ReceiveRescueUnitStatus',
   ReceiveAssignmentStatus: 'ReceiveAssignmentStatus',
   ReceiveIncidentStatus: 'ReceiveIncidentStatus',
   ReceiveIncidentUpdate: 'ReceiveIncidentUpdate',

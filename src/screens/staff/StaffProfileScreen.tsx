@@ -26,6 +26,7 @@ import {
   Sliders,
   Languages,
   Package,
+  Clock,
 } from 'lucide-react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import { ScreenContainer } from '../../components/layout/ScreenContainer';
@@ -42,6 +43,7 @@ import {
   DispatchAssignmentResponseDto,
 } from '../../types/dispatch';
 import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
+import { useVehicleCooldown } from '../../hooks/useVehicleCooldown';
 
 export const StaffProfileScreen: React.FC = () => {
   const navigation = useNavigation();
@@ -148,6 +150,14 @@ export const StaffProfileScreen: React.FC = () => {
   }, [rescueUnitDetail, myTeam, user]);
   const VehicleIcon = vehicleMeta.icon;
 
+  const cooldown = useVehicleCooldown({
+    assignments,
+    myTeam,
+    rescueUnit: rescueUnitDetail,
+    rescueUnitId: user?.rescueUnitId,
+    vehiclePlate: rescueUnitDetail?.plateNumber || myTeam?.myTeamRescueUnitPlate || user?.vehiclePlate,
+  });
+
   // Helper for crew role display
   const formatCrewRole = (role?: string | null) => {
     if (!role) return t('staff.role_generic', 'Chiến Sĩ Cứu Hộ');
@@ -225,9 +235,23 @@ export const StaffProfileScreen: React.FC = () => {
     return { total, resolved, active, rate };
   }, [assignments]);
 
-  // Vehicle status styling config based on real RescueUnit status
+  // Vehicle status styling config based on real RescueUnit status + live CoolDown timer
   const vehicleStatusConfig = useMemo(() => {
-    const status = rescueUnitDetail?.status;
+    if (cooldown.isCoolingDown) {
+      return {
+        label:
+          cooldown.remainingSeconds > 0
+            ? t('staff.status_cooldown_timer', {
+                time: cooldown.formattedTimer,
+                defaultValue: `Hồi Sức (${cooldown.formattedTimer})`,
+              })
+            : t('staff.status_decon_duty', 'Đang Hồi Sức / Vệ Sinh'),
+        color: '#D97706',
+        bg: '#FFFBEB',
+      };
+    }
+
+    const status = cooldown.normalizedVehicleStatus || rescueUnitDetail?.status;
     switch (status) {
       case 'Available':
         return { label: t('staff.status_ready_duty', 'Sẵn Sàng Làm Nhiệm Vụ'), color: '#059669', bg: '#ECFDF5' };
@@ -238,11 +262,11 @@ export const StaffProfileScreen: React.FC = () => {
       case 'Maintenance':
         return { label: t('staff.status_maintenance_duty', 'Đang Bảo Trì Kỹ Thuật'), color: '#64748B', bg: '#F1F5F9' };
       case 'CoolDown':
-        return { label: t('staff.status_decon_duty', 'Đang Hồi Sức / Vệ Sinh'), color: '#0284C7', bg: '#F0F9FF' };
+        return { label: t('staff.status_decon_duty', 'Đang Hồi Sức / Vệ Sinh'), color: '#D97706', bg: '#FFFBEB' };
       default:
         return { label: t('staff.status_ready_duty', 'Sẵn Sàng Làm Nhiệm Vụ'), color: '#059669', bg: '#ECFDF5' };
     }
-  }, [rescueUnitDetail?.status, t]);
+  }, [cooldown.isCoolingDown, cooldown.remainingSeconds, cooldown.formattedTimer, cooldown.normalizedVehicleStatus, rescueUnitDetail?.status, t]);
 
   // Crew member call
   const handleCallCrew = (name: string, phone: string) => {
@@ -393,6 +417,32 @@ export const StaffProfileScreen: React.FC = () => {
                 {stationDetail?.name || myTeam?.stationName || user?.stationName || 'Trạm Điều Phối'}
               </Text>
             </View>
+
+            {cooldown.isCoolingDown && (
+              <View style={styles.profileCooldownBox}>
+                <View style={styles.profileCooldownHeader}>
+                  <View style={styles.profileCooldownTitleWrap}>
+                    <Clock size={moderateScale(12)} color="#D97706" />
+                    <Text style={styles.profileCooldownTitle} numberOfLines={1}>
+                      {t('staff.cooldown_profile_label', 'Thời gian hồi sức xe còn lại')}
+                    </Text>
+                  </View>
+                  <Text style={styles.profileCooldownTimer}>
+                    {cooldown.remainingSeconds > 0
+                      ? cooldown.formattedTimer
+                      : t('staff.cooldown_almost_done', 'Sắp xong')}
+                  </Text>
+                </View>
+                <View style={styles.profileCooldownTrack}>
+                  <View
+                    style={[
+                      styles.profileCooldownFill,
+                      { width: `${Math.round(cooldown.progress * 100)}%` },
+                    ]}
+                  />
+                </View>
+              </View>
+            )}
 
             {/* Real Equipment List from GET /api/equipment */}
             <View style={styles.equipmentSection}>
@@ -887,6 +937,53 @@ const styles = StyleSheet.create({
     color: '#64748B',
     flex: 1,
     textAlign: 'right',
+  },
+  profileCooldownBox: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    borderRadius: moderateScale(8),
+    padding: moderateScale(8),
+    marginBottom: verticalScale(10),
+    gap: verticalScale(5),
+  },
+  profileCooldownHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: scale(6),
+  },
+  profileCooldownTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scale(5),
+    flex: 1,
+    minWidth: 0,
+  },
+  profileCooldownTitle: {
+    fontSize: moderateScale(10.5),
+    fontWeight: '700',
+    color: '#92400E',
+    flexShrink: 1,
+  },
+  profileCooldownTimer: {
+    fontSize: moderateScale(11.5),
+    fontWeight: '900',
+    color: '#B45309',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 0,
+  },
+  profileCooldownTrack: {
+    width: '100%',
+    height: verticalScale(4),
+    backgroundColor: '#FDE68A',
+    borderRadius: moderateScale(99),
+    overflow: 'hidden',
+  },
+  profileCooldownFill: {
+    height: '100%',
+    backgroundColor: '#D97706',
+    borderRadius: moderateScale(99),
   },
   equipmentSection: {
     backgroundColor: '#FFFFFF',

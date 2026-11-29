@@ -370,12 +370,16 @@ export interface RescueUnitDetailDto {
   plateNumber: string;
   unitType: string;
   status: RescueUnitStatus;
+  statusName?: string;
   stationId: string;
   stationName?: string;
   currentLat?: number;
   currentLng?: number;
   fuelPercentage?: number;
   equipmentReady?: boolean;
+  coolDownUntil?: string | null;
+  updatedAt?: string | null;
+  lastLocationUpdateAt?: string | null;
 }
 
 export interface StationStaffMemberDto {

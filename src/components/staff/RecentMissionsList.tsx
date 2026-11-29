@@ -2,20 +2,18 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import {
   History,
-  AlertTriangle,
   HeartPulse,
-  Flame,
   CheckCircle2,
   Clock,
   MapPin,
   ChevronRight,
   Navigation,
   Activity,
-  UserCheck,
 } from 'lucide-react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import { useTranslation } from 'react-i18next';
 import { MissionItem } from '../../types/staff';
+import { resolveIncidentCategory } from '../../utils/incidentFleetMeta';
 
 interface RecentMissionsListProps {
   missions: MissionItem[];
@@ -84,39 +82,36 @@ export const RecentMissionsList: React.FC<RecentMissionsListProps> = ({
     return addr;
   };
 
-  const getMissionTypeIcon = (type: MissionItem['type']) => {
-    switch (type) {
-      case 'traffic_accident':
-        return {
-          icon: AlertTriangle,
-          color: '#EF4444',
-          bgColor: 'rgba(239, 68, 68, 0.15)',
-        };
-      case 'cardiac_arrest':
-        return {
-          icon: HeartPulse,
-          color: '#EC4899',
-          bgColor: 'rgba(236, 72, 153, 0.15)',
-        };
-      case 'fire_rescue':
-        return {
-          icon: Flame,
-          color: '#F97316',
-          bgColor: 'rgba(249, 115, 22, 0.15)',
-        };
-      case 'respiratory':
-        return {
-          icon: Activity,
-          color: '#06B6D4',
-          bgColor: 'rgba(6, 182, 212, 0.15)',
-        };
-      default:
-        return {
-          icon: AlertTriangle,
-          color: '#38BDF8',
-          bgColor: 'rgba(56, 189, 248, 0.15)',
-        };
+  const getMissionTypeIcon = (mission: MissionItem) => {
+    if (mission.type === 'cardiac_arrest') {
+      return {
+        icon: HeartPulse,
+        color: '#EC4899',
+        bgColor: 'rgba(236, 72, 153, 0.15)',
+      };
     }
+    if (mission.type === 'respiratory') {
+      return {
+        icon: Activity,
+        color: '#06B6D4',
+        bgColor: 'rgba(6, 182, 212, 0.15)',
+      };
+    }
+    const categoryMeta = resolveIncidentCategory(
+      mission.type === 'fire_rescue' ? 'FireExplosion' : undefined,
+      mission.title
+    );
+    return {
+      icon: categoryMeta.icon,
+      color: categoryMeta.color,
+      bgColor: categoryMeta.bgColor,
+    };
+  };
+
+  const formatDistanceKm = (value: number) => {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return value;
+    return Number.isInteger(num) ? num : Number(num.toFixed(1));
   };
 
   const getSeverityBadge = (severity: MissionItem['severity']) => {
@@ -180,7 +175,7 @@ export const RecentMissionsList: React.FC<RecentMissionsListProps> = ({
           </View>
         ) : (
           missions.map((mission, index) => {
-          const typeConfig = getMissionTypeIcon(mission.type);
+          const typeConfig = getMissionTypeIcon(mission);
           const IconComp = typeConfig.icon;
           const severityConfig = getSeverityBadge(mission.severity);
 
@@ -201,10 +196,20 @@ export const RecentMissionsList: React.FC<RecentMissionsListProps> = ({
                     <IconComp size={moderateScale(15)} color={typeConfig.color} />
                   </View>
                   <View style={styles.codeTextGroup}>
-                    <Text style={styles.missionCode} numberOfLines={1}>
+                    <Text
+                      style={styles.missionCode}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      maxFontSizeMultiplier={1.15}
+                    >
                       {mission.code}
                     </Text>
-                    <Text style={styles.completedTime} numberOfLines={1}>
+                    <Text
+                      style={styles.completedTime}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      maxFontSizeMultiplier={1.15}
+                    >
                       {mission.completedAt}
                     </Text>
                   </View>
@@ -215,13 +220,18 @@ export const RecentMissionsList: React.FC<RecentMissionsListProps> = ({
                     <Text
                       style={[styles.severityText, { color: severityConfig.color }]}
                       numberOfLines={1}
+                      maxFontSizeMultiplier={1.15}
                     >
                       {severityConfig.label}
                     </Text>
                   </View>
                   <View style={styles.statusBadge}>
                     <CheckCircle2 size={moderateScale(11)} color="#10B981" />
-                    <Text style={styles.statusText} numberOfLines={1}>
+                    <Text
+                      style={styles.statusText}
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.15}
+                    >
                       {t('staff.badge_completed', 'Hoàn tất')}
                     </Text>
                   </View>
@@ -231,7 +241,7 @@ export const RecentMissionsList: React.FC<RecentMissionsListProps> = ({
               {/* Incident Title */}
               <Text
                 style={styles.incidentTitle}
-                numberOfLines={1}
+                numberOfLines={2}
                 ellipsizeMode="tail"
                 maxFontSizeMultiplier={1.2}
               >
@@ -240,7 +250,7 @@ export const RecentMissionsList: React.FC<RecentMissionsListProps> = ({
 
               {/* Address */}
               <View style={styles.addressRow}>
-                <MapPin size={moderateScale(12)} color="#64748B" />
+                <MapPin size={moderateScale(12)} color="#64748B" style={styles.addressIcon} />
                 <Text
                   style={styles.addressText}
                   numberOfLines={1}
@@ -253,28 +263,42 @@ export const RecentMissionsList: React.FC<RecentMissionsListProps> = ({
 
               {/* Bottom Metrics: ETA, Distance, Duration */}
               <View style={styles.metricsFooter}>
-                <View style={styles.metricItem}>
-                  <Navigation size={moderateScale(11)} color="#94A3B8" />
-                  <Text style={styles.metricItemText} numberOfLines={1}>
-                    {mission.distanceKm} km
-                  </Text>
-                </View>
+                <View style={styles.metricsGroup}>
+                  <View style={styles.metricItem}>
+                    <Navigation size={moderateScale(11)} color="#94A3B8" />
+                    <Text
+                      style={styles.metricItemText}
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.15}
+                    >
+                      {formatDistanceKm(mission.distanceKm)} km
+                    </Text>
+                  </View>
 
-                <View style={styles.metricDivider} />
+                  <View style={styles.metricDivider} />
 
-                <View style={styles.metricItem}>
-                  <Clock size={moderateScale(11)} color="#94A3B8" />
-                  <Text style={styles.metricItemText} numberOfLines={1}>
-                    {t('staff.metric_response', 'Phản ứng')}: {mission.etaMinutes}m
-                  </Text>
-                </View>
+                  <View style={styles.metricItem}>
+                    <Clock size={moderateScale(11)} color="#94A3B8" />
+                    <Text
+                      style={styles.metricItemText}
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.15}
+                    >
+                      {t('staff.metric_response', 'Phản ứng')}: {mission.etaMinutes}m
+                    </Text>
+                  </View>
 
-                <View style={styles.metricDivider} />
+                  <View style={styles.metricDivider} />
 
-                <View style={styles.metricItem}>
-                  <Text style={styles.metricItemText} numberOfLines={1}>
-                    {t('staff.metric_total', 'Tổng')}: {mission.durationMinutes}m
-                  </Text>
+                  <View style={styles.metricItem}>
+                    <Text
+                      style={styles.metricItemText}
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.15}
+                    >
+                      {t('staff.metric_total', 'Tổng')}: {mission.durationMinutes}m
+                    </Text>
+                  </View>
                 </View>
 
                 <ChevronRight size={moderateScale(14)} color="#475569" style={styles.arrowIcon} />
@@ -301,28 +325,34 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 3,
     marginBottom: verticalScale(12),
+    overflow: 'hidden',
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: scale(8),
     marginBottom: verticalScale(12),
   },
   titleGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: scale(6),
+    flex: 1,
+    minWidth: 0,
   },
   sectionTitle: {
     fontSize: moderateScale(11),
     fontWeight: '800',
     color: '#334155',
     letterSpacing: 0.8,
+    flexShrink: 1,
   },
   viewAllButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: scale(2),
+    flexShrink: 0,
   },
   viewAllText: {
     fontSize: moderateScale(11),
@@ -338,23 +368,30 @@ const styles = StyleSheet.create({
     padding: moderateScale(12),
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    overflow: 'hidden',
   },
   lastCard: {
     marginBottom: 0,
   },
   missionHeader: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
+    gap: scale(6),
     marginBottom: verticalScale(8),
   },
   codeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: scale(8),
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '58%',
   },
   codeTextGroup: {
     justifyContent: 'center',
+    flexShrink: 1,
+    minWidth: 0,
   },
   typeIconBg: {
     width: moderateScale(30),
@@ -362,6 +399,7 @@ const styles = StyleSheet.create({
     borderRadius: moderateScale(15),
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   missionCode: {
     fontSize: moderateScale(12),
@@ -375,14 +413,19 @@ const styles = StyleSheet.create({
     marginTop: verticalScale(1),
   },
   badgeGroup: {
+    flex: 1,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: scale(6),
+    justifyContent: 'flex-end',
+    gap: scale(4),
   },
   severityBadge: {
     paddingVertical: verticalScale(2),
     paddingHorizontal: scale(6),
     borderRadius: moderateScale(4),
+    flexShrink: 1,
+    maxWidth: '100%',
   },
   severityText: {
     fontSize: moderateScale(9),
@@ -397,11 +440,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: scale(6),
     borderRadius: moderateScale(4),
     gap: scale(3),
+    flexShrink: 1,
+    maxWidth: '100%',
   },
   statusText: {
     fontSize: moderateScale(9.5),
     fontWeight: '700',
     color: '#059669',
+    flexShrink: 1,
   },
   incidentTitle: {
     fontSize: moderateScale(13),
@@ -415,14 +461,20 @@ const styles = StyleSheet.create({
     gap: scale(4),
     marginBottom: verticalScale(8),
   },
+  addressIcon: {
+    flexShrink: 0,
+  },
   addressText: {
     fontSize: moderateScale(11),
     color: '#64748B',
     flex: 1,
+    minWidth: 0,
   },
   metricsFooter: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: scale(6),
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
@@ -430,24 +482,34 @@ const styles = StyleSheet.create({
     paddingHorizontal: scale(8),
     borderRadius: moderateScale(6),
   },
+  metricsGroup: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    rowGap: verticalScale(4),
+    columnGap: scale(6),
+  },
   metricItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: scale(4),
+    flexShrink: 1,
   },
   metricItemText: {
     fontSize: moderateScale(10),
     fontWeight: '600',
     color: '#475569',
+    flexShrink: 1,
   },
   metricDivider: {
     width: 1,
     height: verticalScale(10),
     backgroundColor: '#E2E8F0',
-    marginHorizontal: scale(8),
   },
   arrowIcon: {
-    marginLeft: 'auto',
+    flexShrink: 0,
   },
   emptyContainer: {
     paddingVertical: verticalScale(28),

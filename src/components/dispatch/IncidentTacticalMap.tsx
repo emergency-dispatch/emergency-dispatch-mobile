@@ -147,6 +147,7 @@ export const IncidentTacticalMap: React.FC<IncidentTacticalMapProps> = ({
         routeCoordinates={routeCoordinates}
         fitBounds={true}
         interactive={true}
+        mapStyle="streets"
         style={styles.mapboxMap}
       />
 

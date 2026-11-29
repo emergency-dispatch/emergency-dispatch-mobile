@@ -138,9 +138,9 @@ export const MissionDetailModal: React.FC<MissionDetailModalProps> = ({
           <View style={styles.modalHeader}>
             <View style={styles.headerTitleRow}>
               <View style={styles.badgeIconBg}>
-                <FileText size={moderateScale(20)} color="#38BDF8" />
+                <FileText size={moderateScale(20)} color="#0284C7" />
               </View>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.modalTitle}>{t('staff.modal_mission_detail_title', 'Chi Tiết Biên Bản Ca Trực')}</Text>
                 <Text style={styles.modalSubtitle}>
                   {t('staff.modal_mission_code', { code: mission.code, defaultValue: `Mã Ca: ${mission.code}` })}
@@ -153,7 +153,7 @@ export const MissionDetailModal: React.FC<MissionDetailModalProps> = ({
               style={styles.closeButton}
               onPress={onClose}
             >
-              <X size={moderateScale(20)} color="#94A3B8" />
+              <X size={moderateScale(20)} color="#475569" />
             </TouchableOpacity>
           </View>
 
@@ -193,7 +193,7 @@ export const MissionDetailModal: React.FC<MissionDetailModalProps> = ({
               </View>
               <Text style={styles.incidentTitle}>{formatIncidentTitle(mission.title)}</Text>
               <View style={styles.heroAddressRow}>
-                <MapPin size={moderateScale(13)} color="#94A3B8" />
+                <MapPin size={moderateScale(13)} color="#64748B" />
                 <Text style={styles.heroAddressText}>{formatIncidentAddress(mission.address)}</Text>
               </View>
             </View>
@@ -297,9 +297,9 @@ export const MissionDetailModal: React.FC<MissionDetailModalProps> = ({
                   {user?.vehiclePlate || mission.vehicleModel || t('staff.default_vehicle_plate', 'Xe cứu hộ CAD')}
                 </Text>
               </View>
-              <View style={styles.infoRow}>
+              <View style={[styles.infoRow, styles.infoRowLast]}>
                 <Text style={styles.infoLabel}>{t('staff.lbl_receiving_hospital', 'Bệnh viện tiếp nhận:')}</Text>
-                <Text style={[styles.infoValue, { color: '#38BDF8' }]}>
+                <Text style={[styles.infoValue, { color: '#0284C7' }]}>
                   {formatHospitalName(mission.destinationHospital) || t('staff.tl_not_recorded', 'Chưa ghi nhận')}
                 </Text>
               </View>
@@ -325,17 +325,22 @@ export const MissionDetailModal: React.FC<MissionDetailModalProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'flex-end',
   },
   modalContent: {
-    backgroundColor: '#0F172A',
+    backgroundColor: '#FFFFFF',
     borderTopLeftRadius: moderateScale(24),
     borderTopRightRadius: moderateScale(24),
     maxHeight: '90%',
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
     paddingBottom: verticalScale(20),
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+    elevation: 14,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -345,7 +350,7 @@ const styles = StyleSheet.create({
     paddingTop: verticalScale(16),
     paddingBottom: verticalScale(12),
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
+    borderBottomColor: '#F1F5F9',
   },
   headerTitleRow: {
     flexDirection: 'row',
@@ -357,25 +362,25 @@ const styles = StyleSheet.create({
     width: moderateScale(38),
     height: moderateScale(38),
     borderRadius: moderateScale(19),
-    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
   },
   modalTitle: {
     fontSize: moderateScale(15),
     fontWeight: '800',
-    color: '#F8FAFC',
+    color: '#0F172A',
   },
   modalSubtitle: {
     fontSize: moderateScale(11),
-    color: '#94A3B8',
+    color: '#64748B',
     marginTop: verticalScale(2),
   },
   closeButton: {
     width: moderateScale(36),
     height: moderateScale(36),
     borderRadius: moderateScale(18),
-    backgroundColor: '#1E293B',
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: scale(8),
@@ -388,11 +393,11 @@ const styles = StyleSheet.create({
     paddingBottom: verticalScale(20),
   },
   heroBanner: {
-    backgroundColor: '#1E293B',
+    backgroundColor: '#F8FAFC',
     borderRadius: moderateScale(14),
     padding: moderateScale(14),
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
     marginTop: verticalScale(10),
   },
   heroTop: {
@@ -417,7 +422,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   severityTag: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
     paddingVertical: verticalScale(3),
     paddingHorizontal: scale(8),
     borderRadius: moderateScale(6),
@@ -425,12 +432,14 @@ const styles = StyleSheet.create({
   severityTagText: {
     fontSize: moderateScale(10),
     fontWeight: '800',
-    color: '#EF4444',
+    color: '#DC2626',
   },
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
     paddingVertical: verticalScale(3),
     paddingHorizontal: scale(8),
     borderRadius: moderateScale(6),
@@ -439,12 +448,12 @@ const styles = StyleSheet.create({
   statusPillText: {
     fontSize: moderateScale(10),
     fontWeight: '800',
-    color: '#10B981',
+    color: '#059669',
   },
   incidentTitle: {
     fontSize: moderateScale(15),
     fontWeight: '800',
-    color: '#F8FAFC',
+    color: '#0F172A',
     marginBottom: verticalScale(6),
   },
   heroAddressRow: {
@@ -454,19 +463,19 @@ const styles = StyleSheet.create({
   },
   heroAddressText: {
     fontSize: moderateScale(11.5),
-    color: '#CBD5E1',
+    color: '#475569',
     flex: 1,
   },
   metricsBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#1E293B',
+    backgroundColor: '#F8FAFC',
     borderRadius: moderateScale(12),
     paddingVertical: verticalScale(10),
     paddingHorizontal: scale(12),
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
     marginTop: verticalScale(10),
   },
   metricItem: {
@@ -475,32 +484,32 @@ const styles = StyleSheet.create({
   },
   metricLabel: {
     fontSize: moderateScale(9.5),
-    color: '#94A3B8',
+    color: '#64748B',
     fontWeight: '600',
   },
   metricVal: {
     fontSize: moderateScale(13),
     fontWeight: '800',
-    color: '#38BDF8',
+    color: '#0284C7',
     marginTop: verticalScale(2),
   },
   metricDivider: {
     width: 1,
     height: verticalScale(24),
-    backgroundColor: '#334155',
+    backgroundColor: '#E2E8F0',
   },
   sectionCard: {
-    backgroundColor: '#1E293B',
+    backgroundColor: '#FFFFFF',
     borderRadius: moderateScale(14),
     padding: moderateScale(14),
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
     marginTop: verticalScale(12),
   },
   sectionHeader: {
     fontSize: moderateScale(11),
     fontWeight: '800',
-    color: '#94A3B8',
+    color: '#64748B',
     letterSpacing: 0.8,
     marginBottom: verticalScale(12),
   },
@@ -523,7 +532,7 @@ const styles = StyleSheet.create({
   timelineLine: {
     width: 2,
     height: verticalScale(16),
-    backgroundColor: '#334155',
+    backgroundColor: '#E2E8F0',
     marginLeft: moderateScale(5),
     marginVertical: verticalScale(2),
   },
@@ -534,20 +543,23 @@ const styles = StyleSheet.create({
   timelineStepTitle: {
     fontSize: moderateScale(12),
     fontWeight: '700',
-    color: '#F1F5F9',
+    color: '#0F172A',
   },
   timelineTime: {
     fontSize: moderateScale(10.5),
-    color: '#94A3B8',
+    color: '#64748B',
     marginTop: verticalScale(1),
   },
   infoRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: verticalScale(6),
+    paddingVertical: verticalScale(7),
     borderBottomWidth: 1,
-    borderBottomColor: '#0F172A',
+    borderBottomColor: '#F1F5F9',
+  },
+  infoRowLast: {
+    borderBottomWidth: 0,
   },
   infoLabelGroup: {
     flexDirection: 'row',
@@ -556,12 +568,12 @@ const styles = StyleSheet.create({
   },
   infoLabel: {
     fontSize: moderateScale(11.5),
-    color: '#94A3B8',
+    color: '#64748B',
   },
   infoValue: {
     fontSize: moderateScale(11.5),
     fontWeight: '700',
-    color: '#F1F5F9',
+    color: '#0F172A',
     textAlign: 'right',
     flex: 1,
     marginLeft: scale(8),
@@ -570,12 +582,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: scale(16),
     paddingTop: verticalScale(10),
     borderTopWidth: 1,
-    borderTopColor: '#1E293B',
+    borderTopColor: '#F1F5F9',
   },
   doneButton: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#334155',
+    backgroundColor: '#0284C7',
     paddingVertical: verticalScale(12),
     borderRadius: moderateScale(12),
   },

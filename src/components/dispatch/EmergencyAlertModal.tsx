@@ -420,6 +420,7 @@ export const EmergencyAlertModal: React.FC<EmergencyAlertModalProps> = ({
                 routeCoordinates={routeCoordinates}
                 fitBounds={true}
                 interactive={true}
+                mapStyle="streets"
                 style={styles.mapboxMap}
               />
 
@@ -565,6 +566,7 @@ export const EmergencyAlertModal: React.FC<EmergencyAlertModalProps> = ({
                 routeCoordinates={routeCoordinates}
                 fitBounds={true}
                 interactive={true}
+                mapStyle="streets"
                 style={styles.mapboxMap}
               />
 

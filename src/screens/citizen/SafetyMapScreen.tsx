@@ -65,7 +65,7 @@ export const SafetyMapScreen: React.FC = () => {
   const trackingIncidentId = route.params?.trackingIncidentId;
   const focusPublicAlertId = route.params?.focusPublicAlertId;
   const isViewingDuplicateHistory = Boolean(route.params?.asDuplicateReporter);
-  const [mapStyle, setMapStyle] = useState<'satellite' | 'streets' | 'dark'>('satellite');
+  const [mapStyle, setMapStyle] = useState<'satellite' | 'streets' | 'dark'>('streets');
   const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
   const [isFullscreenMap, setIsFullscreenMap] = useState(false);
 
@@ -205,23 +205,32 @@ export const SafetyMapScreen: React.FC = () => {
           str.includes('complet') ||
           str.includes('resolv') ||
           str.includes('closed') ||
+          str.includes('reject') ||
+          str.includes('declin') ||
+          str.includes('revok') ||
           str.includes('hủy') ||
           str.includes('link') ||
           str === '6' || // IncidentStatus.Completed
-          str === '7'    // IncidentStatus.Cancelled
+          str === '7' || // IncidentStatus.Cancelled
+          str === '9'    // IncidentStatus.Linked
         );
       };
 
-      // 2a. Staff assignments
+      // 2a. Staff assignments (chỉ hiển thị nhiệm vụ đang thực thi, bỏ qua đơn đã hoàn tất/hủy/từ chối)
       if (isAuthenticated && user?.role === 'staff') {
         try {
           const assignments = await staffDispatchService.getMyAssignments();
           for (const a of assignments) {
-            if (a.incidentId) {
+            const isActiveAssignment =
+              a.status === 'Dispatched' ||
+              a.status === 'Accepted' ||
+              a.status === 'EnRoute' ||
+              a.status === 'OnScene';
+            if (a.incidentId && isActiveAssignment) {
               incidentList.push({
                 id: a.incidentId,
                 code: a.incidentCode,
-                title: a.incidentTitle || (currentLang === 'en' ? 'Dispatched Incident' : 'Sự Cố Đang Điều Phối'),
+                title: a.incidentTitle || a.incidentCode || '',
                 locationAddress: a.incidentAddress,
                 latitude: a.incidentLatitude,
                 longitude: a.incidentLongitude,
@@ -554,22 +563,27 @@ export const SafetyMapScreen: React.FC = () => {
                   isApproximate: Boolean(primaryUnit.isApproximateRoute ?? tracking.isApproximateRoute),
                 };
               }
-            } else if (!pendingIncidentInfo) {
+            } else if (!pendingIncidentInfo && user?.role !== 'staff' && inc.status) {
               pendingIncidentInfo = {
                 incidentId: inc.id,
                 incidentCode: inc.code || tracking.incidentCode,
-                title: inc.title || tracking.incidentTitle || (currentLang === 'en' ? 'Awaiting Dispatch' : 'Sự Cố Đang Chờ Điều Phối'),
-                status: inc.status || 'Pending',
+                title: inc.title || tracking.incidentTitle || inc.code || tracking.incidentCode,
+                status: String(inc.status),
               };
             }
           }
         } catch {
-          if (!pendingIncidentInfo && !isCompletedOrCancelled(inc.id, inc.status)) {
+          if (
+            !pendingIncidentInfo &&
+            user?.role !== 'staff' &&
+            inc.status &&
+            !isCompletedOrCancelled(inc.id, inc.status)
+          ) {
             pendingIncidentInfo = {
               incidentId: inc.id,
               incidentCode: inc.code,
-              title: inc.title || (currentLang === 'en' ? 'Awaiting Dispatch' : 'Sự Cố Đang Chờ Điều Phối'),
-              status: inc.status || 'Pending',
+              title: inc.title || inc.code,
+              status: String(inc.status),
             };
           }
         }
@@ -621,8 +635,10 @@ export const SafetyMapScreen: React.FC = () => {
             if (detail?.severity) inc.severity = detail.severity;
             if (detail?.title) inc.title = detail.title;
             if (detail?.description) inc.description = detail.description;
-          } catch {
-            // ignore
+          } catch (err: any) {
+            if (err?.response?.status === 404) {
+              inc.status = 'Cancelled';
+            }
           }
         }
       }
@@ -632,14 +648,14 @@ export const SafetyMapScreen: React.FC = () => {
       // Đồng bộ lại trạng thái mới nhất (hoặc xóa nếu đã hoàn thành/hủy sau khi backfill detail)
       if (pendingIncidentInfo) {
         const matched = activeIncidents.find((x) => x.id === pendingIncidentInfo!.incidentId);
-        if (!matched) {
+        if (!matched || !matched.status || user?.role === 'staff') {
           pendingIncidentInfo = null;
         } else {
           pendingIncidentInfo = {
             ...pendingIncidentInfo,
             incidentCode: matched.code || pendingIncidentInfo.incidentCode,
-            title: matched.title || pendingIncidentInfo.title,
-            status: String(matched.status || pendingIncidentInfo.status || 'Pending'),
+            title: matched.title || matched.code || pendingIncidentInfo.title,
+            status: String(matched.status),
           };
         }
       }
@@ -1755,13 +1771,16 @@ export const SafetyMapScreen: React.FC = () => {
               </TouchableOpacity>
             )}
           </View>
-        ) : pendingIncident ? (() => {
+        ) : pendingIncident && user?.role !== 'staff' ? (() => {
           const raw = String(pendingIncident.status || '').trim();
           const st =
-            raw === '3' ? 'Verified'
+            raw === '0' ? 'Pending'
+            : raw === '1' ? 'AiProcessing'
+            : raw === '2' ? 'AiProcessed'
+            : raw === '3' ? 'Verified'
             : raw === '4' ? 'Dispatched'
             : raw === '5' ? 'InProgress'
-            : raw === '9' ? 'Escalated'
+            : raw === '8' ? 'Escalated'
             : raw;
           const isEnUi = currentLang === 'en';
           const bannerMeta =
@@ -1792,14 +1811,17 @@ export const SafetyMapScreen: React.FC = () => {
                       labelColor: '#1E40AF',
                       textColor: '#2563EB',
                     }
-                  : {
-                      badge: isEnUi ? 'PENDING' : 'CHỜ TIẾP NHẬN',
-                      sub: isEnUi ? 'Signal received • Waiting for dispatcher verification' : 'Đã gửi tín hiệu • Chờ điều phối viên tiếp nhận',
-                      bg: '#FEF3C7',
-                      border: '#FDE68A',
-                      labelColor: '#92400E',
-                      textColor: '#B45309',
-                    };
+                  : st === 'Pending' || st === 'AiProcessing' || st === 'AiProcessed'
+                    ? {
+                        badge: isEnUi ? 'PENDING' : 'CHỜ TIẾP NHẬN',
+                        sub: isEnUi ? 'Signal received • Waiting for dispatcher verification' : 'Đã gửi tín hiệu • Chờ điều phối viên tiếp nhận',
+                        bg: '#FEF3C7',
+                        border: '#FDE68A',
+                        labelColor: '#92400E',
+                        textColor: '#B45309',
+                      }
+                    : null;
+          if (!bannerMeta) return null;
           return (
           <View style={[styles.floatingEtaCard, isFullscreenMap && { top: insets.top + 8 }]}>
             <View style={styles.etaMainRow}>
@@ -1807,7 +1829,7 @@ export const SafetyMapScreen: React.FC = () => {
                 <ActivityIndicator size="small" color={bannerMeta.textColor} />
                 <View style={{ flex: 1, marginLeft: 8 }}>
                   <Text style={styles.etaTitle} numberOfLines={1}>
-                    {pendingIncident.title || (isEnUi ? 'SOS Emergency Signal' : 'Tín hiệu cứu nạn SOS')}
+                    {pendingIncident.title || pendingIncident.incidentCode}
                   </Text>
                   <Text style={[styles.etaSub, { color: bannerMeta.textColor }]} numberOfLines={1}>
                     {bannerMeta.sub}
@@ -1841,8 +1863,8 @@ export const SafetyMapScreen: React.FC = () => {
               <View style={styles.layerPopover}>
                 {(
                   [
-                    { id: 'satellite', label: currentLang === 'en' ? 'Satellite' : 'Vệ tinh' },
                     { id: 'streets', label: currentLang === 'en' ? 'Streets' : 'Đường phố' },
+                    { id: 'satellite', label: currentLang === 'en' ? 'Satellite' : 'Vệ tinh' },
                     { id: 'dark', label: currentLang === 'en' ? 'CAD Dark' : 'CAD Tối' },
                   ] as const
                 ).map((mode) => (

@@ -79,7 +79,7 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
       pickedLocation = null,
       fitBounds = false,
       interactive = true,
-      mapStyle = 'satellite',
+      mapStyle = 'streets',
       language = 'vi',
       onMarkerPress,
       onMapPress,

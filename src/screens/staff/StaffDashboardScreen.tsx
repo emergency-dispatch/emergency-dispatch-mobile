@@ -35,7 +35,6 @@ import { useTranslation } from 'react-i18next';
 import {
   StaffProfileHeader,
   DutyStatus,
-  ShiftMetricsGrid,
   StationMiniMapCard,
   RecentMissionsList,
   MedicalEquipmentModal,
@@ -54,6 +53,7 @@ import {
   FieldIncidentReportResultDto,
 } from '../../types/dispatch';
 import { staffDispatchService } from '../../services/staffDispatch.service';
+import { equipmentService, EquipmentDto } from '../../services/equipment.service';
 import { mobileIncidentHub, mobileTrackingHub, MobileHubEvents } from '../../services/signalr.service';
 import { useAppStore } from '../../store/useAppStore';
 import { useLocationStore } from '../../store/useLocationStore';
@@ -85,6 +85,7 @@ export const StaffDashboardScreen: React.FC = () => {
   const [myTeam, setMyTeam] = useState<MyTeamDto | null>(null);
   const [assignments, setAssignments] = useState<DispatchAssignmentResponseDto[]>([]);
   const [notifications, setNotifications] = useState<DispatchNotification[]>([]);
+  const [stationEquipment, setStationEquipment] = useState<EquipmentDto[]>([]);
 
   // Modals state
   const [isEquipmentModalVisible, setIsEquipmentModalVisible] = useState(false);
@@ -100,10 +101,11 @@ export const StaffDashboardScreen: React.FC = () => {
   // Load Real Data from Backend
   const loadStaffData = useCallback(async (force = false) => {
     try {
-      const [teamRes, assignRes, notifRes] = await Promise.all([
+      const [teamRes, assignRes, notifRes, eqRes] = await Promise.all([
         staffDispatchService.getMyTeam(),
         staffDispatchService.getMyAssignments(force),
         staffDispatchService.getNotifications(false, 1, 15),
+        equipmentService.listEquipment().catch(() => [] as EquipmentDto[]),
       ]);
 
       if (teamRes) {
@@ -122,6 +124,10 @@ export const StaffDashboardScreen: React.FC = () => {
 
       if (assignRes) {
         setAssignments(assignRes);
+      }
+
+      if (Array.isArray(eqRes)) {
+        setStationEquipment(eqRes);
       }
 
       if (notifRes && notifRes.length > 0) {
@@ -230,29 +236,6 @@ export const StaffDashboardScreen: React.FC = () => {
     () => assignments.filter((a) => a.status === 'Completed'),
     [assignments]
   );
-
-  // Dynamic Shift Metrics computed from real assignments
-  const totalCompletedDistance = useMemo(() => {
-    const sum = completedAssignments.reduce((acc, a) => acc + (a.distanceKm || 0), 0);
-    return Math.round(sum * 10) / 10;
-  }, [completedAssignments]);
-
-  const avgEta = useMemo(() => {
-    const valid = completedAssignments
-      .map((a) => a.estimatedArrivalMinutes)
-      .filter((e): e is number => typeof e === 'number' && e > 0);
-    return valid.length > 0 ? Math.round((valid.reduce((a, b) => a + b, 0) / valid.length) * 10) / 10 : null;
-  }, [completedAssignments]);
-
-  // Shift timer: 0h if offline, or elapsed hours of today's duty window
-  const shiftHours = useMemo(() => {
-    if (dutyStatus === 'offline') return 0;
-    const start = new Date();
-    start.setHours(7, 0, 0, 0);
-    const now = Date.now();
-    const elapsed = Math.max(0.5, (now - start.getTime()) / (1000 * 60 * 60));
-    return Math.min(12, Math.round(elapsed * 10) / 10);
-  }, [dutyStatus]);
 
   // Convert completed assignments to RecentMissions
   const missionsList = useMemo<MissionItem[]>(() => {
@@ -723,27 +706,7 @@ export const StaffDashboardScreen: React.FC = () => {
             </View>
           )}
 
-          {/* 3. Daily Shift Metrics: Clean Flat Layout */}
-          <ShiftMetricsGrid
-            completedMissions={completedAssignments.length}
-            totalDistanceKm={totalCompletedDistance}
-            avgEtaMinutes={avgEta}
-            shiftHoursElapsed={shiftHours}
-            totalShiftHours={12}
-            onTimeRate={100}
-            fuelStatus={
-              completedAssignments.length > 0
-                ? t('staff.vehicle_operational', 'Phương tiện sẵn sàng')
-                : t('staff.station_standby', 'Tại trạm trực')
-            }
-            etaComparison={
-              avgEta && avgEta > 0
-                ? t('staff.avg_eta_standard', 'Đạt chuẩn phản ứng')
-                : t('staff.no_data', 'Chưa có dữ liệu')
-            }
-          />
-
-          {/* 4. Field Incident Report Action (§64) */}
+          {/* 3. Field Incident Report Action (§64) */}
           <TouchableOpacity
             activeOpacity={0.85}
             style={styles.fieldReportBanner}
@@ -765,7 +728,7 @@ export const StaffDashboardScreen: React.FC = () => {
             </View>
           </TouchableOpacity>
 
-          {/* 5. Quick Actions: 2-Column Clean Utility Grid */}
+          {/* 4. Quick Actions: 2-Column Clean Utility Grid */}
           <View style={styles.quickUtilityGrid}>
             {/* Kiểm tra trang bị */}
             <TouchableOpacity
@@ -781,7 +744,9 @@ export const StaffDashboardScreen: React.FC = () => {
                   {t('staff.check_gear') || 'Kiểm tra trang bị'}
                 </Text>
                 <Text style={styles.utilitySub} numberOfLines={1}>
-                  {t('staff.gear_subtitle') || 'Vật tư & Thiết bị ICU'}
+                  {stationEquipment.length > 0
+                    ? `${stationEquipment.filter((e) => e.status === 'Available').length}/${stationEquipment.length} sẵn sàng`
+                    : t('staff.gear_subtitle_dynamic', 'Vật tư & Thiết bị trạm')}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -919,6 +884,16 @@ export const StaffDashboardScreen: React.FC = () => {
         <MedicalEquipmentModal
           visible={isEquipmentModalVisible}
           onClose={() => setIsEquipmentModalVisible(false)}
+          stationId={myTeam?.stationId || user?.stationId || undefined}
+          stationName={currentStationName}
+          rescueUnitId={user?.rescueUnitId || myTeam?.myTeamRescueUnitId || undefined}
+          vehiclePlate={responderPlate}
+          teamPlates={myTeam?.myTeamRescueUnitPlates}
+          initialItems={stationEquipment}
+          onEquipmentUpdated={(updatedList) => {
+            if (updatedList) setStationEquipment(updatedList);
+            loadStaffData(true);
+          }}
         />
 
         <MissionDetailModal

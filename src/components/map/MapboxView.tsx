@@ -1131,7 +1131,7 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
           : '';
 
         var etaPopupHtml = (typeof m.etaMinutes === 'number' && m.etaMinutes > 0)
-          ? '<div class="popup-eta-box">⏱️ <b>' + (isEn ? 'Estimated Arrival (ETA):' : 'Dự kiến đến (ETA):') + '</b> ~' + m.etaMinutes + (isEn ? ' min' : ' phút') +
+          ? '<div class="popup-eta-box">⏱️ <b>' + (isEn ? 'Estimated Arrival:' : 'Dự kiến đến:') + '</b> ~' + m.etaMinutes + (isEn ? ' min' : ' phút') +
             (m.distanceKm ? ' (' + m.distanceKm.toFixed(1) + ' km)' : '') + '</div>'
           : '';
 

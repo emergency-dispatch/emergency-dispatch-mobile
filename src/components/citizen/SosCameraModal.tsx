@@ -114,7 +114,7 @@ export const SosCameraModal: React.FC<SosCameraModalProps> = ({
     if (isCapturing || !cameraRef.current || !isCameraReady) return;
     setIsCapturing(true);
     try {
-      const pic = await cameraRef.current.takePictureAsync({ quality: 0.55 });
+      const pic = await cameraRef.current.takePictureAsync({ quality: 0.55, shutterSound: false });
       if (!pic?.uri) {
         Alert.alert(
           isEn ? 'Photo Required' : 'Cần ảnh hiện trường',

@@ -260,7 +260,7 @@
     "dispatch_dispatched": "ĐÃ ĐIỀU PHỐI",
     "dispatch_accepted": "ĐÃ TIẾP NHẬN",
     "dispatch_completed": "ĐÃ HOÀN THÀNH",
-    "eta_label": "DỰ KIẾN ĐẾN (ETA)",
+    "eta_label": "DỰ KIẾN ĐẾN",
     "eta_minutes": "~{{count}} phút",
     "distance_label": "KHOẢNG CÁCH",
     "plate_number_label": "Biển số xe:",

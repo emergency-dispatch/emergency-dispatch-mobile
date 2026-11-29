@@ -196,23 +196,31 @@ export const SosSuccessModal: React.FC<SosSuccessModalProps> = ({
                 <View style={styles.secondaryActionRow}>
                   <TouchableOpacity
                     activeOpacity={0.8}
-                    style={[styles.supplementBtnPrimary, styles.halfActionBtn]}
+                    style={styles.supplementBtnPrimary}
                     onPress={() => setIsSupplementOpen(true)}
                   >
                     <PlusCircle size={15} color="#0284C7" />
-                    <Text style={styles.supplementBtnPrimaryText} numberOfLines={2}>
+                    <Text
+                      style={styles.supplementBtnPrimaryText}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                    >
                       {t('sos_modal.btn_supplement', 'Bổ sung thông tin')}
                     </Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     activeOpacity={0.7}
-                    style={[styles.cancelButton, styles.halfActionBtn]}
+                    style={styles.cancelButton}
                     onPress={() => setShowCancelConfirm(true)}
                     disabled={isCancelling}
                   >
                     <XCircle size={15} color="#DC2626" />
-                    <Text style={styles.cancelButtonText} numberOfLines={2}>
+                    <Text
+                      style={styles.cancelButtonText}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                    >
                       {t('sos_modal.cancel_accident')}
                     </Text>
                   </TouchableOpacity>
@@ -357,15 +365,12 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
   },
   secondaryActionRow: {
-    flexDirection: 'row',
-    gap: 10,
+    flexDirection: 'column',
+    gap: 8,
     width: '100%',
   },
-  halfActionBtn: {
-    flex: 1,
-    paddingHorizontal: 8,
-  },
   cancelButton: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -373,15 +378,15 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#FECACA',
     paddingVertical: 11,
+    paddingHorizontal: 12,
     borderRadius: 12,
-    gap: 5,
+    gap: 6,
   },
   cancelButtonText: {
     color: '#DC2626',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     textAlign: 'center',
-    flexShrink: 1,
   },
   closeIconButton: {
     position: 'absolute',
@@ -545,6 +550,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   supplementBtnPrimary: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -552,14 +558,14 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#BAE6FD',
     paddingVertical: 11,
+    paddingHorizontal: 12,
     borderRadius: 12,
-    gap: 5,
+    gap: 6,
   },
   supplementBtnPrimaryText: {
     color: '#0284C7',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     textAlign: 'center',
-    flexShrink: 1,
   },
 });

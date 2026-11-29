@@ -226,8 +226,17 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
         return { label: isEn ? 'En Route' : 'Đang di chuyển tới', bg: '#EFF6FF', text: '#2563EB', border: '#BFDBFE' };
       case 'Accepted':
         return { label: isEn ? 'Mission Accepted' : 'Đã nhận nhiệm vụ', bg: '#F5F3FF', text: '#7C3AED', border: '#DDD6FE' };
+      case 'InProgress':
+        return { label: isEn ? 'Rescue In Progress' : 'Đang cứu hộ', bg: '#ECFDF5', text: '#059669', border: '#A7F3D0' };
       case 'Dispatched':
-        return { label: isEn ? 'Dispatching Unit' : 'Đang điều động xe', bg: '#FEF3C7', text: '#D97706', border: '#FDE68A' };
+      case 'Escalated':
+        return { label: isEn ? 'Dispatched • Awaiting Crew' : 'Đã điều phối • Chờ đội nhận lệnh', bg: '#F5F3FF', text: '#7C3AED', border: '#DDD6FE' };
+      case 'Verified':
+        return { label: isEn ? 'Verified' : 'Đã tiếp nhận', bg: '#EFF6FF', text: '#2563EB', border: '#BFDBFE' };
+      case 'Pending':
+      case 'AiProcessing':
+      case 'AiProcessed':
+        return { label: isEn ? 'Pending Verification' : 'Chờ tiếp nhận', bg: '#FEF3C7', text: '#B45309', border: '#FDE68A' };
       case 'PendingDispatch':
         return { label: isEn ? 'Awaiting Dispatch Acceptance' : 'Đang chờ đội nhận lệnh', bg: '#FEF3C7', text: '#D97706', border: '#FDE68A' };
       case 'Completed':
@@ -235,11 +244,16 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
       case 'Cancelled':
         return { label: isEn ? 'Cancelled' : 'Đã hủy', bg: '#FEF2F2', text: '#DC2626', border: '#FECACA' };
       default:
-        return { label: isEn ? 'Processing' : 'Đang xử lý', bg: '#F8FAFC', text: '#64748B', border: '#E2E8F0' };
+        return { label: isEn ? 'Pending Verification' : 'Chờ tiếp nhận', bg: '#FEF3C7', text: '#B45309', border: '#FDE68A' };
     }
   };
 
-  const statusBadge = getStatusBadge(tracking?.dispatchStatus || tracking?.incidentStatus);
+  const effectiveIncidentStatus = tracking?.incidentStatus || incidentDetail?.status;
+  const effectiveBadgeKey =
+    tracking?.dispatchStatus && tracking.dispatchStatus !== 'PendingDispatch'
+      ? tracking.dispatchStatus
+      : effectiveIncidentStatus;
+  const statusBadge = getStatusBadge(effectiveBadgeKey);
 
   const handleCallHotline = () => {
     const phone = tracking?.stationPhoneNumber || '114';

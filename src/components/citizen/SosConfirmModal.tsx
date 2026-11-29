@@ -82,7 +82,14 @@ export const SosConfirmModal: React.FC<SosConfirmModalProps> = ({
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const lastSyncedTranscriptRef = useRef('');
   const audioRecorder = useMobileAudioRecorder((draft) => {
-    onChangeAudioDraft?.({ ...draft, transcript: applyTranscriptToNote(note, lastSyncedTranscriptRef.current, draft.transcript || '') });
+    const merged = applyTranscriptToNote(note, lastSyncedTranscriptRef.current, draft.transcript || '');
+    if (draft.transcript?.trim()) {
+      lastSyncedTranscriptRef.current = draft.transcript.trim();
+      setNote(merged);
+    }
+    if (draft.uri) {
+      onChangeAudioDraft?.({ ...draft, transcript: merged });
+    }
   });
 
   useEffect(() => {
@@ -125,10 +132,12 @@ export const SosConfirmModal: React.FC<SosConfirmModalProps> = ({
       setIsSearchingAddress(false);
       if (audioDraft?.transcript && !note.trim()) {
         setNote(audioDraft.transcript);
+        lastSyncedTranscriptRef.current = audioDraft.transcript.trim();
       }
     } else if (!visible && wasVisibleRef.current) {
       wasVisibleRef.current = false;
       if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
+      lastSyncedTranscriptRef.current = '';
       audioRecorder.cancelRecording();
     }
   }, [visible, address, initialCoords, hasGps]);
@@ -136,8 +145,14 @@ export const SosConfirmModal: React.FC<SosConfirmModalProps> = ({
   const handleToggleManualRecord = async () => {
     if (audioRecorder.isRecording) {
       const draft = await audioRecorder.stopRecording();
-      if (draft) {
-        onChangeAudioDraft?.({ ...draft, transcript: note });
+      const latestText = draft?.transcript || audioRecorder.getLatestTranscript();
+      const mergedNote = applyTranscriptToNote(note, lastSyncedTranscriptRef.current, latestText);
+      if (latestText) {
+        lastSyncedTranscriptRef.current = latestText.trim();
+        setNote(mergedNote);
+      }
+      if (draft?.uri) {
+        onChangeAudioDraft?.({ ...draft, transcript: mergedNote });
       }
       return;
     }
@@ -219,15 +234,18 @@ export const SosConfirmModal: React.FC<SosConfirmModalProps> = ({
       return;
     }
 
-    let finalAudio = audioDraft || null;
+    let finalNote = note;
+    let finalAudio = audioDraft?.uri ? audioDraft : null;
     if (audioRecorder.isRecording) {
       const stopped = await audioRecorder.stopRecording();
-      if (stopped) {
-        finalAudio = { ...stopped, transcript: note };
+      const latestText = stopped?.transcript || audioRecorder.getLatestTranscript();
+      finalNote = applyTranscriptToNote(note, lastSyncedTranscriptRef.current, latestText);
+      if (stopped?.uri) {
+        finalAudio = { ...stopped, transcript: finalNote };
         onChangeAudioDraft?.(finalAudio);
       }
     } else if (finalAudio) {
-      finalAudio = { ...finalAudio, transcript: note };
+      finalAudio = { ...finalAudio, transcript: finalNote };
     }
 
     const customLoc = {
@@ -236,7 +254,8 @@ export const SosConfirmModal: React.FC<SosConfirmModalProps> = ({
       longitude: confirmedCoords.longitude,
     };
 
-    onConfirm(note, reportedEventType, customLoc, finalAudio);
+    onConfirm(finalNote, reportedEventType, customLoc, finalAudio);
+    lastSyncedTranscriptRef.current = '';
     setNote('');
     setReportedEventType(undefined);
     setIsAddressDirty(false);
@@ -474,7 +493,7 @@ export const SosConfirmModal: React.FC<SosConfirmModalProps> = ({
                   </Text>
                 ) : null}
 
-                {audioDraft ? (
+                {audioDraft?.uri ? (
                   <View style={{ marginBottom: 8 }}>
                     <AudioAttachmentCard
                       compact

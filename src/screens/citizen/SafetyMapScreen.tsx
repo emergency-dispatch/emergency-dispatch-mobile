@@ -545,7 +545,10 @@ export const SafetyMapScreen: React.FC = () => {
                   unitTypeName: primaryUnit.unitTypeName || tracking.unitTypeName,
                   stationName: primaryUnit.stationName || tracking.stationName,
                   status: primaryUnit.dispatchStatus || tracking.dispatchStatus,
-                  etaMinutes: primaryUnit.estimatedArrivalMinutes || tracking.estimatedArrivalMinutes || 5,
+                  etaMinutes:
+                    primaryUnit.dispatchStatus === 'OnScene'
+                      ? 0
+                      : primaryUnit.estimatedArrivalMinutes || tracking.estimatedArrivalMinutes || 5,
                   distanceKm: primaryUnit.distanceKm ?? tracking.distanceKm,
                   isApproximate: Boolean(primaryUnit.isApproximateRoute ?? tracking.isApproximateRoute),
                 };
@@ -624,6 +627,21 @@ export const SafetyMapScreen: React.FC = () => {
       }
 
       activeIncidents = activeIncidents.filter((inc) => !isCompletedOrCancelled(inc.id, inc.status));
+
+      // Đồng bộ lại trạng thái mới nhất (hoặc xóa nếu đã hoàn thành/hủy sau khi backfill detail)
+      if (pendingIncidentInfo) {
+        const matched = activeIncidents.find((x) => x.id === pendingIncidentInfo!.incidentId);
+        if (!matched) {
+          pendingIncidentInfo = null;
+        } else {
+          pendingIncidentInfo = {
+            ...pendingIncidentInfo,
+            incidentCode: matched.code || pendingIncidentInfo.incidentCode,
+            title: matched.title || pendingIncidentInfo.title,
+            status: String(matched.status || pendingIncidentInfo.status || 'Pending'),
+          };
+        }
+      }
 
       const isCitizenRole = isAuthenticated && user?.role !== 'staff';
 
@@ -708,17 +726,19 @@ export const SafetyMapScreen: React.FC = () => {
             AiProcessing: 'PENDING',
             AiProcessed: 'PENDING',
             Verified: 'VERIFIED',
-            Dispatched: 'RESCUE IN PROGRESS',
+            Dispatched: 'DISPATCHED',
+            Escalated: 'DISPATCHED',
             InProgress: 'RESCUE IN PROGRESS',
             Completed: 'COMPLETED',
             Cancelled: 'CANCELLED',
           }
         : {
-            Pending: 'CHỜ XỬ LÝ',
-            AiProcessing: 'CHỜ XỬ LÝ',
-            AiProcessed: 'CHỜ XỬ LÝ',
-            Verified: 'ĐÃ XÁC MINH',
-            Dispatched: 'ĐANG CỨU HỘ',
+            Pending: 'CHỜ TIẾP NHẬN',
+            AiProcessing: 'CHỜ TIẾP NHẬN',
+            AiProcessed: 'CHỜ TIẾP NHẬN',
+            Verified: 'ĐÃ TIẾP NHẬN',
+            Dispatched: 'ĐÃ ĐIỀU PHỐI',
+            Escalated: 'ĐÃ ĐIỀU PHỐI',
             InProgress: 'ĐANG CỨU HỘ',
             Completed: 'ĐÃ HOÀN THÀNH',
             Cancelled: 'ĐÃ HỦY',
@@ -1371,9 +1391,9 @@ export const SafetyMapScreen: React.FC = () => {
     if (result.photoAsset) {
       setPendingSosAsset(result.photoAsset);
     }
-    if (result.audioUri) {
+    if (result.audioUri || result.transcript) {
       setPendingSosAudio({
-        uri: result.audioUri,
+        uri: result.audioUri || '',
         durationSeconds: result.audioDurationSeconds || 1,
         mimeType: result.audioMimeType || 'audio/mp4',
         transcript: result.transcript || pendingSosAudio?.transcript || '',
@@ -1693,19 +1713,28 @@ export const SafetyMapScreen: React.FC = () => {
                   <Text style={styles.etaSub} numberOfLines={1}>
                     {activeTrackingEta.status === 'OnScene'
                       ? (currentLang === 'en' ? 'Arrived on scene' : 'Đã tới hiện trường')
-                      : activeTrackingEta.stationName
-                        ? (currentLang === 'en' ? `From: ${activeTrackingEta.stationName}` : `Từ: ${activeTrackingEta.stationName}`)
-                        : (currentLang === 'en' ? 'En route to your location' : 'Đang di chuyển tới vị trí của bạn')}
+                      : activeTrackingEta.status === 'Accepted'
+                        ? (currentLang === 'en' ? 'Mission accepted • Preparing departure' : 'Đã nhận nhiệm vụ • Chuẩn bị xuất phát')
+                        : activeTrackingEta.stationName
+                          ? (currentLang === 'en' ? `En route • From: ${activeTrackingEta.stationName}` : `Đang di chuyển • Từ: ${activeTrackingEta.stationName}`)
+                          : (currentLang === 'en' ? 'En route to your location' : 'Đang di chuyển tới vị trí của bạn')}
                   </Text>
                 </View>
               </View>
-              <View style={styles.etaBadgeRight}>
-                <Text style={styles.etaBadgeLabel}>{currentLang === 'en' ? 'ETA' : 'DỰ KIẾN TỚI'}</Text>
-                <Text style={styles.etaTime}>~{activeTrackingEta.etaMinutes} {currentLang === 'en' ? 'min' : 'phút'}</Text>
-                {typeof activeTrackingEta.distanceKm === 'number' && (
-                  <Text style={styles.etaDistance}>{activeTrackingEta.distanceKm.toFixed(1)} km</Text>
-                )}
-              </View>
+              {activeTrackingEta.status === 'OnScene' ? (
+                <View style={[styles.etaBadgeRight, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
+                  <Text style={[styles.etaBadgeLabel, { color: '#047857' }]}>{currentLang === 'en' ? 'STATUS' : 'TRẠNG THÁI'}</Text>
+                  <Text style={[styles.etaTime, { color: '#059669', fontSize: 12 }]}>{currentLang === 'en' ? 'ON SCENE' : 'TẠI HIỆN TRƯỜNG'}</Text>
+                </View>
+              ) : (
+                <View style={styles.etaBadgeRight}>
+                  <Text style={styles.etaBadgeLabel}>{currentLang === 'en' ? 'ETA' : 'DỰ KIẾN TỚI'}</Text>
+                  <Text style={styles.etaTime}>~{activeTrackingEta.etaMinutes} {currentLang === 'en' ? 'min' : 'phút'}</Text>
+                  {typeof activeTrackingEta.distanceKm === 'number' && (
+                    <Text style={styles.etaDistance}>{activeTrackingEta.distanceKm.toFixed(1)} km</Text>
+                  )}
+                </View>
+              )}
             </TouchableOpacity>
 
             {!isViewingDuplicateHistory && (
@@ -1721,23 +1750,68 @@ export const SafetyMapScreen: React.FC = () => {
               </TouchableOpacity>
             )}
           </View>
-        ) : pendingIncident ? (
-          <View style={styles.floatingEtaCard}>
+        ) : pendingIncident ? (() => {
+          const raw = String(pendingIncident.status || '').trim();
+          const st =
+            raw === '3' ? 'Verified'
+            : raw === '4' ? 'Dispatched'
+            : raw === '5' ? 'InProgress'
+            : raw === '9' ? 'Escalated'
+            : raw;
+          const isEnUi = currentLang === 'en';
+          const bannerMeta =
+            st === 'InProgress'
+              ? {
+                  badge: isEnUi ? 'IN PROGRESS' : 'ĐANG CỨU HỘ',
+                  sub: isEnUi ? 'Rescue crew is handling the scene' : 'Lực lượng cứu hộ đang triển khai xử lý',
+                  bg: '#ECFDF5',
+                  border: '#A7F3D0',
+                  labelColor: '#047857',
+                  textColor: '#059669',
+                }
+              : st === 'Dispatched' || st === 'Escalated'
+                ? {
+                    badge: isEnUi ? 'DISPATCHED' : 'ĐÃ ĐIỀU PHỐI',
+                    sub: isEnUi ? 'Unit assigned • Waiting for crew acceptance' : 'Đã giao xe cứu hộ • Chờ đội xác nhận nhận lệnh',
+                    bg: '#F5F3FF',
+                    border: '#DDD6FE',
+                    labelColor: '#6D28D9',
+                    textColor: '#7C3AED',
+                  }
+                : st === 'Verified'
+                  ? {
+                      badge: isEnUi ? 'VERIFIED' : 'ĐÃ TIẾP NHẬN',
+                      sub: isEnUi ? 'Verified • Dispatcher is assigning a rescue unit' : 'Đã xác minh • Điều phối viên đang chọn xe cứu hộ',
+                      bg: '#EFF6FF',
+                      border: '#BFDBFE',
+                      labelColor: '#1E40AF',
+                      textColor: '#2563EB',
+                    }
+                  : {
+                      badge: isEnUi ? 'PENDING' : 'CHỜ TIẾP NHẬN',
+                      sub: isEnUi ? 'Signal received • Waiting for dispatcher verification' : 'Đã gửi tín hiệu • Chờ điều phối viên tiếp nhận',
+                      bg: '#FEF3C7',
+                      border: '#FDE68A',
+                      labelColor: '#92400E',
+                      textColor: '#B45309',
+                    };
+          return (
+          <View style={[styles.floatingEtaCard, isFullscreenMap && { top: insets.top + 8 }]}>
             <View style={styles.etaMainRow}>
               <View style={styles.etaHeaderLeft}>
-                <ActivityIndicator size="small" color="#D97706" />
+                <ActivityIndicator size="small" color={bannerMeta.textColor} />
                 <View style={{ flex: 1, marginLeft: 8 }}>
                   <Text style={styles.etaTitle} numberOfLines={1}>
-                    {pendingIncident.title || (currentLang === 'en' ? 'SOS Emergency Signal' : 'Tín hiệu cứu nạn SOS')}
+                    {pendingIncident.title || (isEnUi ? 'SOS Emergency Signal' : 'Tín hiệu cứu nạn SOS')}
                   </Text>
-                  <Text style={[styles.etaSub, { color: '#B45309' }]} numberOfLines={1}>
-                    {currentLang === 'en' ? 'Received • Waiting for dispatcher to assign unit' : 'Đang tiếp nhận • Chờ điều phối viên giao xe cứu hộ'}
+                  <Text style={[styles.etaSub, { color: bannerMeta.textColor }]} numberOfLines={1}>
+                    {bannerMeta.sub}
                   </Text>
                 </View>
               </View>
-              <View style={[styles.etaBadgeRight, { backgroundColor: '#FEF3C7', borderColor: '#FDE68A' }]}>
-                <Text style={[styles.etaBadgeLabel, { color: '#92400E' }]}>{currentLang === 'en' ? 'STATUS' : 'TRẠNG THÁI'}</Text>
-                <Text style={[styles.etaTime, { color: '#B45309', fontSize: 13 }]}>{currentLang === 'en' ? 'PENDING' : 'CHỜ TIẾP NHẬN'}</Text>
+              <View style={[styles.etaBadgeRight, { backgroundColor: bannerMeta.bg, borderColor: bannerMeta.border }]}>
+                <Text style={[styles.etaBadgeLabel, { color: bannerMeta.labelColor }]}>{isEnUi ? 'STATUS' : 'TRẠNG THÁI'}</Text>
+                <Text style={[styles.etaTime, { color: bannerMeta.textColor, fontSize: 12 }]}>{bannerMeta.badge}</Text>
               </View>
             </View>
 
@@ -1748,11 +1822,12 @@ export const SafetyMapScreen: React.FC = () => {
             >
               <PlusCircle size={13} color="#0284C7" />
               <Text style={styles.etaSupplementText}>
-                {currentLang === 'en' ? 'Add scene details' : 'Bổ sung thông tin hiện trường'}
+                {isEnUi ? 'Add scene details' : 'Bổ sung thông tin hiện trường'}
               </Text>
             </TouchableOpacity>
           </View>
-        ) : null}
+          );
+        })() : null}
 
         {/* Floating Layer Picker, Fullscreen, Zoom & Recenter Controls Stack */}
         <View style={[styles.mapControlsWrapper, isFullscreenMap && { bottom: Math.max(insets.bottom, 16) + 8 }]}>

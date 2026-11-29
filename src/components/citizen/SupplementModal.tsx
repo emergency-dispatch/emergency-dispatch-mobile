@@ -68,7 +68,16 @@ export const SupplementModal: React.FC<SupplementModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittingStatus, setSubmittingStatus] = useState('');
   const lastSyncedTranscriptRef = useRef('');
-  const audioRecorder = useMobileAudioRecorder((draft) => setAudioDraft(draft));
+  const audioRecorder = useMobileAudioRecorder((draft) => {
+    if (draft.transcript?.trim()) {
+      const next = draft.transcript.trim();
+      setNote((cur) => applyTranscriptToNote(cur, lastSyncedTranscriptRef.current, next));
+      lastSyncedTranscriptRef.current = next;
+    }
+    if (draft.uri) {
+      setAudioDraft(draft);
+    }
+  });
 
   useEffect(() => {
     const next = audioRecorder.transcript.trim();
@@ -115,7 +124,13 @@ export const SupplementModal: React.FC<SupplementModalProps> = ({
   const handleToggleAudioRecord = async () => {
     if (audioRecorder.isRecording) {
       const draft = await audioRecorder.stopRecording();
-      if (draft) {
+      const latestText = draft?.transcript || audioRecorder.getLatestTranscript();
+      if (latestText) {
+        const merged = applyTranscriptToNote(note, lastSyncedTranscriptRef.current, latestText);
+        lastSyncedTranscriptRef.current = latestText.trim();
+        setNote(merged);
+      }
+      if (draft?.uri) {
         setAudioDraft(draft);
         setSelectedAssets((prev) => prev.slice(0, 4));
       }

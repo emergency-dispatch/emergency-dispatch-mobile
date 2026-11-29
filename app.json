@@ -80,6 +80,7 @@
           "microphonePermission": "Cho phép Emergency Dispatch sử dụng micro để ghi âm và chuyển giọng nói thành chữ khi gửi SOS.",
           "speechRecognitionPermission": "Cho phép Emergency Dispatch chuyển giọng nói thành văn bản hỗ trợ xử lý SOS.",
           "androidSpeechServicePackages": [
+            "com.google.android.tts",
             "com.google.android.googlequicksearchbox",
             "com.google.android.as"
           ]

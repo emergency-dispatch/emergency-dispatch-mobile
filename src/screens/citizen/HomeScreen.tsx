@@ -251,9 +251,9 @@ export const HomeScreen: React.FC = () => {
     if (result.photoAsset) {
       setPendingSosAsset(result.photoAsset);
     }
-    if (result.audioUri) {
+    if (result.audioUri || result.transcript) {
       setPendingSosAudio({
-        uri: result.audioUri,
+        uri: result.audioUri || '',
         durationSeconds: result.audioDurationSeconds || 1,
         mimeType: result.audioMimeType || 'audio/mp4',
         transcript: result.transcript || pendingSosAudio?.transcript || '',

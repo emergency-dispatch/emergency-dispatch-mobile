@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -153,6 +153,8 @@ export const SafetyMapScreen: React.FC = () => {
   const [isGeocoding, setIsGeocoding] = useState(false);
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastCenteredIncidentIdRef = useRef<string | null>(null);
+  const isLoadingMapDataRef = useRef(false);
+  const pinRequestIdRef = useRef(0);
 
   // Reset centered incident tracker when tracking target changes
   useEffect(() => {
@@ -168,6 +170,9 @@ export const SafetyMapScreen: React.FC = () => {
 
   // Load real user GPS & real incidents, rescue units, stations from backend
   const loadMapData = async (isSilent = false, overrideTrackingId?: string | null) => {
+    // Coalesce overlapping background polls (timer + focus + SignalR burst)
+    if (isLoadingMapDataRef.current && isSilent) return;
+    isLoadingMapDataRef.current = true;
     if (!isSilent) setIsRefreshing(true);
     const activeTrackingTargetId =
       overrideTrackingId !== undefined ? (overrideTrackingId || undefined) : trackingIncidentId;
@@ -365,11 +370,22 @@ export const SafetyMapScreen: React.FC = () => {
         status: string;
       } | null = null;
 
-      for (let incIdx = 0; incIdx < Math.min(activeIncidents.length, 6); incIdx++) {
-        const inc = activeIncidents[incIdx];
+      const trackingTargets = activeIncidents.slice(0, 6);
+      const trackingResults = await Promise.all(
+        trackingTargets.map((inc) =>
+          incidentService
+            .getTracking(inc.id)
+            .then((data) => ({ ok: true as const, data }))
+            .catch(() => ({ ok: false as const, data: null }))
+        )
+      );
+
+      for (let incIdx = 0; incIdx < trackingTargets.length; incIdx++) {
+        const inc = trackingTargets[incIdx];
         const routeColor = ROUTE_COLORS[incIdx % ROUTE_COLORS.length];
-        try {
-          const tracking = await incidentService.getTracking(inc.id);
+        const trackingRes = trackingResults[incIdx];
+        if (trackingRes.ok) {
+          const tracking = trackingRes.data;
           if (tracking) {
             if (isCompletedOrCancelled(inc.id, tracking.incidentStatus)) {
               inc.status = 'Cancelled';
@@ -572,7 +588,7 @@ export const SafetyMapScreen: React.FC = () => {
               };
             }
           }
-        } catch {
+        } else {
           if (
             !pendingIncidentInfo &&
             user?.role !== 'staff' &&
@@ -589,58 +605,63 @@ export const SafetyMapScreen: React.FC = () => {
         }
       }
 
-      // Backfill coordinates, photo, code, status & eventType from detail API when missing
+      // Backfill coordinates, photo, code, status & eventType in parallel when missing
       const isKnownEv = (v: any) => Boolean(v && v !== 'None' && v !== 'Unknown' && v !== 0);
-      for (const inc of activeIncidents) {
+      const isNonAudioMedia = (m: { mediaUrl?: string | null; mediaType?: any }) => {
+        const lower = (m?.mediaUrl || '').toLowerCase().split('?')[0];
+        return (
+          Boolean(lower) &&
+          String(m?.mediaType) !== 'Audio' &&
+          m?.mediaType !== 2 &&
+          !lower.includes('/emergency_dispatch/audio/') &&
+          !lower.includes('/video/authenticated/') &&
+          !/\.(mp3|wav|m4a|webm|ogg|aac|opus)$/i.test(lower)
+        );
+      };
+      const needDetailIncidents = activeIncidents.filter((inc) => {
         const hasEventType =
           isKnownEv(inc.aiClassification?.eventType) ||
           isKnownEv((inc.aiClassification as any)?.incidentType) ||
           isKnownEv(inc.eventType) ||
           isKnownEv(inc.reportedEventType);
-        const isNonAudioMedia = (m: { mediaUrl?: string | null; mediaType?: any }) => {
-          const lower = (m?.mediaUrl || '').toLowerCase().split('?')[0];
-          return (
-            Boolean(lower) &&
-            String(m?.mediaType) !== 'Audio' &&
-            m?.mediaType !== 2 &&
-            !lower.includes('/emergency_dispatch/audio/') &&
-            !lower.includes('/video/authenticated/') &&
-            !/\.(mp3|wav|m4a|webm|ogg|aac|opus)$/i.test(lower)
-          );
-        };
         const hasPhoto = Boolean(
           inc.mediaItems?.some(isNonAudioMedia) ||
           inc.mediaUrls?.some((u) => isNonAudioMedia({ mediaUrl: u }))
         );
-        if (!inc.latitude || !inc.longitude || !hasEventType || !inc.code || !hasPhoto) {
-          try {
-            const detail = await incidentService.getIncidentById(inc.id);
-            if (isCompletedOrCancelled(inc.id, detail?.status)) {
-              inc.status = 'Cancelled';
-              if (inc.id === activeTrackingTargetId) {
-                navigation.setParams({ trackingIncidentId: undefined });
+        return !inc.latitude || !inc.longitude || !hasEventType || !inc.code || !hasPhoto;
+      });
+      if (needDetailIncidents.length > 0) {
+        await Promise.all(
+          needDetailIncidents.map(async (inc) => {
+            try {
+              const detail = await incidentService.getIncidentById(inc.id);
+              if (isCompletedOrCancelled(inc.id, detail?.status)) {
+                inc.status = 'Cancelled';
+                if (inc.id === activeTrackingTargetId) {
+                  navigation.setParams({ trackingIncidentId: undefined });
+                }
+                return;
               }
-              continue;
+              if (detail?.status) inc.status = detail.status;
+              if (detail?.latitude && detail?.longitude) {
+                inc.latitude = detail.latitude;
+                inc.longitude = detail.longitude;
+              }
+              if (detail?.eventType) inc.eventType = detail.eventType;
+              if ((detail as any)?.reportedEventType) inc.reportedEventType = (detail as any).reportedEventType;
+              if (detail?.aiClassification) inc.aiClassification = detail.aiClassification;
+              if (detail?.code) inc.code = detail.code;
+              if (detail?.mediaItems) inc.mediaItems = detail.mediaItems;
+              if (detail?.severity) inc.severity = detail.severity;
+              if (detail?.title) inc.title = detail.title;
+              if (detail?.description) inc.description = detail.description;
+            } catch (err: any) {
+              if (err?.response?.status === 404) {
+                inc.status = 'Cancelled';
+              }
             }
-            if (detail?.status) inc.status = detail.status;
-            if (detail?.latitude && detail?.longitude) {
-              inc.latitude = detail.latitude;
-              inc.longitude = detail.longitude;
-            }
-            if (detail?.eventType) inc.eventType = detail.eventType;
-            if ((detail as any)?.reportedEventType) inc.reportedEventType = (detail as any).reportedEventType;
-            if (detail?.aiClassification) inc.aiClassification = detail.aiClassification;
-            if (detail?.code) inc.code = detail.code;
-            if (detail?.mediaItems) inc.mediaItems = detail.mediaItems;
-            if (detail?.severity) inc.severity = detail.severity;
-            if (detail?.title) inc.title = detail.title;
-            if (detail?.description) inc.description = detail.description;
-          } catch (err: any) {
-            if (err?.response?.status === 404) {
-              inc.status = 'Cancelled';
-            }
-          }
-        }
+          })
+        );
       }
 
       activeIncidents = activeIncidents.filter((inc) => !isCompletedOrCancelled(inc.id, inc.status));
@@ -912,6 +933,7 @@ export const SafetyMapScreen: React.FC = () => {
     } catch {
       // Keep defaults
     } finally {
+      isLoadingMapDataRef.current = false;
       if (!isSilent) setIsRefreshing(false);
     }
   };
@@ -1155,9 +1177,20 @@ export const SafetyMapScreen: React.FC = () => {
   };
 
   const handleSelectSuggestion = async (item: { name: string; latitude: number; longitude: number }) => {
+    const reqId = ++pinRequestIdRef.current;
     setSuggestions([]);
     setSearchQuery(item.name);
+    setPickedLocation({
+      latitude: item.latitude,
+      longitude: item.longitude,
+      address: item.name,
+    });
+    setLocation(item.latitude, item.longitude, item.name, true);
+    mapRef.current?.flyTo(item.latitude, item.longitude, 16);
+    Keyboard.dismiss();
+
     const areaCheck = await incidentService.checkOutsideServiceArea(item.latitude, item.longitude);
+    if (pinRequestIdRef.current !== reqId) return;
     setPickedLocation({
       latitude: item.latitude,
       longitude: item.longitude,
@@ -1165,9 +1198,6 @@ export const SafetyMapScreen: React.FC = () => {
       isOutside: areaCheck.isOutside,
       distanceOutsideKm: areaCheck.distanceOutsideKm,
     });
-    setLocation(item.latitude, item.longitude, item.name, true);
-    mapRef.current?.flyTo(item.latitude, item.longitude, 16);
-    Keyboard.dismiss();
   };
 
   const handleSearchSubmit = async () => {
@@ -1228,7 +1258,7 @@ export const SafetyMapScreen: React.FC = () => {
     }
   };
 
-  // Map tap handler: deselect SOS route if one is focused, else pick fixed location
+  // Map tap handler: deselect SOS route if one is focused, else drop pin immediately & resolve address in parallel
   const handleMapPress = async (coords: { latitude: number; longitude: number }) => {
     if (selectedSosId) {
       setSelectedSosId(null);
@@ -1236,12 +1266,27 @@ export const SafetyMapScreen: React.FC = () => {
     }
     setSuggestions([]);
     Keyboard.dismiss();
-    setIsGeocoding(true);
-    try {
-      const addr = await mapboxService.reverseGeocode(coords.latitude, coords.longitude);
-      const displayAddress = addr || `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
-      const areaCheck = await incidentService.checkOutsideServiceArea(coords.latitude, coords.longitude);
 
+    const reqId = ++pinRequestIdRef.current;
+    const fallbackCoords = `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
+    // Drop pin immediately so the map responds in 0ms instead of waiting on reverse geocode
+    setPickedLocation({
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      address: fallbackCoords,
+    });
+    setLocation(coords.latitude, coords.longitude, fallbackCoords, true);
+    setSearchQuery(fallbackCoords);
+    setIsGeocoding(true);
+
+    try {
+      const [addr, areaCheck] = await Promise.all([
+        mapboxService.reverseGeocode(coords.latitude, coords.longitude).catch(() => ''),
+        incidentService.checkOutsideServiceArea(coords.latitude, coords.longitude),
+      ]);
+      if (pinRequestIdRef.current !== reqId) return;
+
+      const displayAddress = addr || fallbackCoords;
       setPickedLocation({
         latitude: coords.latitude,
         longitude: coords.longitude,
@@ -1253,13 +1298,16 @@ export const SafetyMapScreen: React.FC = () => {
       setLocation(coords.latitude, coords.longitude, displayAddress, true);
       setSearchQuery(displayAddress);
     } catch {
-      // ignore
+      // keep optimistic pin
     } finally {
-      setIsGeocoding(false);
+      if (pinRequestIdRef.current === reqId) {
+        setIsGeocoding(false);
+      }
     }
   };
 
   const handleRecenter = async () => {
+    ++pinRequestIdRef.current;
     setSuggestions([]);
     setPickedLocation(null);
     Keyboard.dismiss();
@@ -1273,6 +1321,7 @@ export const SafetyMapScreen: React.FC = () => {
   };
 
   const handleFullReload = async () => {
+    ++pinRequestIdRef.current;
     setIsRefreshing(true);
     setSuggestions([]);
     Keyboard.dismiss();
@@ -1515,6 +1564,14 @@ export const SafetyMapScreen: React.FC = () => {
     }
   };
 
+  const visibleRoutes = useMemo(
+    () =>
+      selectedSosId && routePaths.some((r) => r.incidentId === selectedSosId)
+        ? routePaths.filter((r) => r.incidentId === selectedSosId)
+        : routePaths,
+    [selectedSosId, routePaths]
+  );
+
   return (
     <ScreenContainer
       backgroundColor="#F8FAFC"
@@ -1610,11 +1667,7 @@ export const SafetyMapScreen: React.FC = () => {
           userLongitude={userCoords.longitude}
           markers={markers}
           routeCoordinates={routeCoordinates}
-          routes={
-            selectedSosId && routePaths.some((r) => r.incidentId === selectedSosId)
-              ? routePaths.filter((r) => r.incidentId === selectedSosId)
-              : routePaths
-          }
+          routes={visibleRoutes}
           isApproximateRoute={isApproximateRoute}
           serviceArea={serviceArea}
           pickedLocation={pickedLocation}
@@ -1687,6 +1740,7 @@ export const SafetyMapScreen: React.FC = () => {
               <TouchableOpacity
                 style={styles.clearPickedBtn}
                 onPress={() => {
+                  ++pinRequestIdRef.current;
                   setPickedLocation(null);
                   resetToGps();
                   if (currentAddress) setSearchQuery(currentAddress);

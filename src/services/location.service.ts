@@ -24,6 +24,18 @@ export const DEFAULT_VN_LOCATION: UserCurrentLocation = {
   address: 'FPT Station, Khu Công Nghệ Cao, TP. Thủ Đức, TP.HCM',
 };
 
+const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> => {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise.catch(() => fallback),
+    new Promise<T>((resolve) => {
+      timerId = setTimeout(() => resolve(fallback), ms);
+    }),
+  ]).finally(() => {
+    if (timerId) clearTimeout(timerId);
+  });
+};
+
 class LocationService {
   async requestPermission(): Promise<boolean> {
     try {
@@ -36,33 +48,61 @@ class LocationService {
     }
   }
 
-  async getCurrentLocation(): Promise<UserCurrentLocation> {
+  async getCurrentLocation(options?: {
+    onCoords?: (coords: { latitude: number; longitude: number; accuracy?: number }) => void;
+    forceFresh?: boolean;
+    skipAddress?: boolean;
+  }): Promise<UserCurrentLocation> {
     try {
-      const hasPermission = await this.requestPermission();
+      const hasPermission = await withTimeout(this.requestPermission(), 4000, false);
       if (!hasPermission) {
         return DEFAULT_VN_LOCATION;
       }
 
-      // Try quick cached GPS position first (only if in Vietnam)
-      const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
+      // Try quick cached GPS position first (bounded timeout so broken Play Services can't stall startup)
+      const lastKnown = await withTimeout(
+        Location.getLastKnownPositionAsync({
+          maxAge: 180_000,
+          requiredAccuracy: 200,
+        }),
+        1200,
+        null
+      );
       const validLastKnown =
         lastKnown && isCoordinatesInVietnam(lastKnown.coords.latitude, lastKnown.coords.longitude)
           ? lastKnown
           : null;
 
-      // Try accurate fix with timeout
+      // Nếu vị trí OS vừa cập nhật (<45s) và đủ chính xác (<=100m), dùng ngay (<50ms) trừ khi caller cần fresh GPS (VD: telemetry xe Staff)
+      const isFreshLastKnown = Boolean(
+        !options?.forceFresh &&
+          validLastKnown &&
+          typeof validLastKnown.timestamp === 'number' &&
+          Date.now() - validLastKnown.timestamp < 45_000 &&
+          (validLastKnown.coords.accuracy == null || validLastKnown.coords.accuracy <= 100)
+      );
+
       let position = validLastKnown;
-      try {
-        const freshPosPromise = Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-        });
-        const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 10000));
-        const fresh = await Promise.race([freshPosPromise, timeoutPromise]);
+      if (!isFreshLastKnown) {
+        // Nếu đã có vị trí gần đây thì đẩy ngay ra UI trong lúc chờ fix mới (tối đa 3.5s; chưa có gì tối đa 5s)
+        if (validLastKnown) {
+          options?.onCoords?.({
+            latitude: validLastKnown.coords.latitude,
+            longitude: validLastKnown.coords.longitude,
+            accuracy: validLastKnown.coords.accuracy ?? undefined,
+          });
+        }
+        const gpsTimeoutMs = validLastKnown ? 3500 : 5000;
+        const fresh = await withTimeout(
+          Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          }),
+          gpsTimeoutMs,
+          null
+        );
         if (fresh) {
           position = fresh;
         }
-      } catch {
-        // use validLastKnown if fresh fails
       }
 
       if (!position) {
@@ -78,7 +118,11 @@ class LocationService {
         longitude = DEFAULT_VN_LOCATION.longitude;
       }
 
-      const address = await mapboxService.reverseGeocode(latitude, longitude);
+      options?.onCoords?.({ latitude, longitude, accuracy: accuracy ?? undefined });
+
+      const address = options?.skipAddress
+        ? ''
+        : await mapboxService.reverseGeocode(latitude, longitude);
 
       return {
         latitude,

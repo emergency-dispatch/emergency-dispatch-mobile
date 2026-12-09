@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as Location from 'expo-location';
 import { mapboxService, isValidVietnamRoute } from '@/services/mapbox.service';
 import { locationService, isCoordinatesInVietnam, DEFAULT_VN_LOCATION } from '@/services/location.service';
+import { useLocationStore } from '@/store/useLocationStore';
 import i18n from '@/i18n';
 
 describe('mapboxService & locationService', () => {
@@ -148,5 +149,64 @@ describe('mapboxService & locationService', () => {
     expect(guardedLoc.latitude).toBe(DEFAULT_VN_LOCATION.latitude);
     expect(guardedLoc.longitude).toBe(DEFAULT_VN_LOCATION.longitude);
     expect(guardedLoc.address).toBe('FPT Station SHTP');
+  });
+
+  it('locationService uses fresh lastKnown immediately via onCoords without overwriting manual pin', async () => {
+    vi.mocked(Location.getForegroundPermissionsAsync).mockResolvedValueOnce({ status: 'granted' } as any);
+    vi.mocked(Location.getLastKnownPositionAsync).mockResolvedValueOnce({
+      timestamp: Date.now() - 5000,
+      coords: { latitude: 10.8442, longitude: 106.8091, accuracy: 20 },
+    } as any);
+    const getCurrentSpy = vi.mocked(Location.getCurrentPositionAsync);
+    getCurrentSpy.mockClear();
+
+    let resolveGeocode!: (addr: string) => void;
+    vi.spyOn(mapboxService, 'reverseGeocode').mockReturnValueOnce(
+      new Promise<string>((r) => {
+        resolveGeocode = r;
+      })
+    );
+
+    const seenCoords: Array<{ latitude: number; longitude: number }> = [];
+    const pendingLoc = locationService.getCurrentLocation({
+      onCoords: (c) => seenCoords.push({ latitude: c.latitude, longitude: c.longitude }),
+    });
+
+    // Wait a tick for lastKnown + onCoords before geocode resolves
+    await new Promise((r) => setTimeout(r, 10));
+    expect(getCurrentSpy).not.toHaveBeenCalled();
+    expect(seenCoords).toEqual([{ latitude: 10.8442, longitude: 106.8091 }]);
+
+    resolveGeocode('Đường D1, SHTP');
+    const finalLoc = await pendingLoc;
+    expect(finalLoc.address).toBe('Đường D1, SHTP');
+
+    // Manual pin mid-flight must not be overwritten when refreshLocation resolves
+    useLocationStore.setState({ isCustomLocation: false, hasLoadedInitialLocation: false, isFetchingLocation: false });
+    vi.spyOn(locationService, 'getCurrentLocation').mockImplementationOnce(async () => {
+      useLocationStore.getState().setLocation(10.85, 106.82, 'Pinned Spot', true);
+      return { latitude: 10.84, longitude: 106.81, address: 'Old GPS' };
+    });
+    const res = await useLocationStore.getState().refreshLocation(true);
+    expect(res.address).toBe('Pinned Spot');
+    expect(useLocationStore.getState().coords).toEqual({ latitude: 10.85, longitude: 106.82 });
+  });
+
+  it('locationService forceFresh + skipAddress fetches fresh GPS without calling reverseGeocode (Staff telemetry)', async () => {
+    vi.mocked(Location.getForegroundPermissionsAsync).mockResolvedValueOnce({ status: 'granted' } as any);
+    vi.mocked(Location.getLastKnownPositionAsync).mockResolvedValueOnce({
+      timestamp: Date.now() - 2000,
+      coords: { latitude: 10.8442, longitude: 106.8091, accuracy: 15 },
+    } as any);
+    vi.mocked(Location.getCurrentPositionAsync).mockResolvedValueOnce({
+      coords: { latitude: 10.8460, longitude: 106.8110, accuracy: 8 },
+    } as any);
+    const reverseSpy = vi.spyOn(mapboxService, 'reverseGeocode');
+
+    const telemetryLoc = await locationService.getCurrentLocation({ forceFresh: true, skipAddress: true });
+    expect(telemetryLoc.latitude).toBe(10.8460);
+    expect(telemetryLoc.longitude).toBe(106.8110);
+    expect(telemetryLoc.address).toBe('');
+    expect(reverseSpy).not.toHaveBeenCalled();
   });
 });

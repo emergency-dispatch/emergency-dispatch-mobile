@@ -61,7 +61,23 @@ export const useLocationStore = create<LocationState>((set, get) => ({
 
     inFlightLocationPromise = (async () => {
       try {
-        const loc = await locationService.getCurrentLocation();
+        const loc = await locationService.getCurrentLocation({
+          onCoords: ({ latitude, longitude }) => {
+            if (get().isCustomLocation) return;
+            set({
+              coords: { latitude, longitude },
+              hasLoadedInitialLocation: true,
+            });
+          },
+        });
+        if (get().isCustomLocation) {
+          set({ isFetchingLocation: false });
+          return {
+            latitude: get().coords.latitude,
+            longitude: get().coords.longitude,
+            address: get().address,
+          };
+        }
         set({
           coords: { latitude: loc.latitude, longitude: loc.longitude },
           address: loc.address,

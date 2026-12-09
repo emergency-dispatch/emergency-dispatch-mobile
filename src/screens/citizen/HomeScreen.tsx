@@ -111,41 +111,61 @@ export const HomeScreen: React.FC = () => {
   }, []);
 
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const lastReportedAtRef = useRef<number | null>(null);
 
-  // Fetch real GPS on mount (shared with Map screen)
+  // Fetch real GPS on mount (shared with Map screen) & sync cooldown without polling AsyncStorage every second
   useEffect(() => {
     refreshLocation();
 
-    const checkCooldown = async () => {
+    const computeRemaining = () => {
       const cooldownMs = incidentService.getCachedReportCooldownMs();
-      if (cooldownMs <= 0) {
+      const last = lastReportedAtRef.current;
+      if (cooldownMs <= 0 || !last) {
         setCooldownSeconds(0);
         return;
       }
-      const cooldownKey = user?.id ? `LAST_SOS_REPORTED_AT_${user.id}` : 'LAST_SOS_REPORTED_AT';
-      const last = await storage.getItem<number>(cooldownKey);
-      if (last) {
-        const diff = Date.now() - Number(last);
-        if (diff < cooldownMs) {
-          setCooldownSeconds(Math.ceil((cooldownMs - diff) / 1000));
-          return;
-        }
-      }
-      setCooldownSeconds(0);
+      const diff = Date.now() - last;
+      setCooldownSeconds(diff < cooldownMs ? Math.ceil((cooldownMs - diff) / 1000) : 0);
     };
 
-    incidentService.getReportCooldownMs().then(() => checkCooldown()).catch(() => { });
-    checkCooldown();
-    const interval = setInterval(checkCooldown, 1000);
+    const syncCooldownFromStorage = async () => {
+      const cooldownKey = user?.id ? `LAST_SOS_REPORTED_AT_${user.id}` : 'LAST_SOS_REPORTED_AT';
+      const last = await storage.getItem<number>(cooldownKey);
+      lastReportedAtRef.current = last ? Number(last) : null;
+      computeRemaining();
+    };
+
+    incidentService.getReportCooldownMs().then(computeRemaining).catch(() => { });
+    syncCooldownFromStorage();
+    const unsubFocus = navigation.addListener('focus', () => {
+      syncCooldownFromStorage();
+    });
+
     const unsubSettings = mobileIncidentHub.on(MobileHubEvents.ReceiveSettingsChanged, (evt: any) => {
       if (String(evt?.key ?? '').toLowerCase() !== 'citizenincidentalerts') return;
-      incidentService.getReportCooldownMs(true).then(() => checkCooldown()).catch(() => { });
+      incidentService.getReportCooldownMs(true).then(computeRemaining).catch(() => { });
     });
     return () => {
-      clearInterval(interval);
+      unsubFocus();
       unsubSettings();
     };
-  }, [user?.id]);
+  }, [user?.id, navigation]);
+
+  // Only tick once per second while an active cooldown countdown is visible
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = setTimeout(() => {
+      const cooldownMs = incidentService.getCachedReportCooldownMs();
+      const last = lastReportedAtRef.current;
+      if (cooldownMs <= 0 || !last) {
+        setCooldownSeconds(0);
+        return;
+      }
+      const diff = Date.now() - last;
+      setCooldownSeconds(diff < cooldownMs ? Math.ceil((cooldownMs - diff) / 1000) : 0);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [cooldownSeconds]);
 
   const handleRefreshGps = () => {
     refreshLocation(true);
@@ -200,6 +220,7 @@ export const HomeScreen: React.FC = () => {
       const cooldownKey = user?.id ? `LAST_SOS_REPORTED_AT_${user.id}` : 'LAST_SOS_REPORTED_AT';
       await storage.removeItem(cooldownKey);
       await storage.removeItem('LAST_SOS_REPORTED_AT');
+      lastReportedAtRef.current = null;
       setCooldownSeconds(0);
       Alert.alert(
         currentLang === 'en' ? 'Alert Cancelled' : 'Đã Hủy Báo Động',
@@ -382,7 +403,9 @@ export const HomeScreen: React.FC = () => {
       setActiveIncident(created);
       await recordIncidentId(created.id, { ...created, reportedEventType: eventType } as any);
       const cooldownKey = user?.id ? `LAST_SOS_REPORTED_AT_${user.id}` : 'LAST_SOS_REPORTED_AT';
-      await storage.setItem(cooldownKey, Date.now());
+      const now = Date.now();
+      lastReportedAtRef.current = now;
+      await storage.setItem(cooldownKey, now);
       setCooldownSeconds(Math.ceil(incidentService.getCachedReportCooldownMs() / 1000));
       setPendingSosAsset(null);
       setPendingSosAudio(null);

@@ -52,6 +52,7 @@ const HCM_BBOX = '106.35,10.35,107.03,11.16';
 const HCM_NOMINATIM_VIEWBOX = '106.35,11.16,107.03,10.35';
 const SEARCH_CACHE_TTL_MS = 120000;
 const searchCache = new Map<string, { items: Array<{ name: string; latitude: number; longitude: number }>; ts: number }>();
+const reverseGeocodeCache = new Map<string, { address: string; ts: number }>();
 
 const sqDistToAnchor = (lat: number, lng: number, anchor: { latitude: number; longitude: number }) =>
   (lat - anchor.latitude) ** 2 + (lng - anchor.longitude) ** 2;
@@ -64,45 +65,64 @@ class MapboxService {
    * Uses Mapbox Geocoding with transparent OpenStreetMap fallback.
    */
   async reverseGeocode(latitude: number, longitude: number): Promise<string> {
-    // 1. Try Mapbox Geocoding API
+    const lang = getCurrentLanguage() === 'en' ? 'en' : 'vi';
+    const cacheKey = `${lang}|${latitude.toFixed(4)},${longitude.toFixed(4)}`;
+    const cached = reverseGeocodeCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < SEARCH_CACHE_TTL_MS) {
+      return cached.address;
+    }
+
+    // 1. Try Mapbox Geocoding API (3.5s timeout so slow networks never hang location refresh)
     if (MAPBOX_ACCESS_TOKEN && !MAPBOX_ACCESS_TOKEN.includes('dummy') && !this.mapboxGeocodeDisabled) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
       try {
         const mapboxUrl = `https://api.mapbox.com/geocoding/v5/mapbox.places/${longitude},${latitude}.json?access_token=${MAPBOX_ACCESS_TOKEN}&country=VN&language=vi`;
-        const res = await fetch(mapboxUrl);
+        const res = await fetch(mapboxUrl, { signal: controller.signal });
         if (res.status === 401 || res.status === 403) {
           this.mapboxGeocodeDisabled = true;
         } else if (res.ok) {
           const data = await res.json();
           if (data.features && data.features.length > 0) {
-            return data.features[0].place_name;
+            const addr = data.features[0].place_name;
+            reverseGeocodeCache.set(cacheKey, { address: addr, ts: Date.now() });
+            return addr;
           }
         }
       } catch (err) {
         console.warn('Mapbox reverseGeocode failed, switching to OSM Nominatim:', err);
+      } finally {
+        clearTimeout(timeoutId);
       }
     }
 
-    // 2. Robust fallback via OpenStreetMap Nominatim
-    try {
-      const osmUrl = `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json&accept-language=vi`;
-      const res = await fetch(osmUrl, {
-        headers: { 'User-Agent': 'EmergencyDispatchApp/1.0' },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.display_name) {
-          const parts = data.display_name.split(', ');
-          if (parts.length > 4) {
-            return parts.slice(0, 4).join(', ');
+    // 2. Robust fallback via OpenStreetMap Nominatim (3.5s timeout)
+    {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      try {
+        const osmUrl = `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json&accept-language=vi`;
+        const res = await fetch(osmUrl, {
+          headers: { 'User-Agent': 'EmergencyDispatchApp/1.0' },
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.display_name) {
+            const parts = data.display_name.split(', ');
+            const addr = parts.length > 4 ? parts.slice(0, 4).join(', ') : data.display_name;
+            reverseGeocodeCache.set(cacheKey, { address: addr, ts: Date.now() });
+            return addr;
           }
-          return data.display_name;
         }
+      } catch {
+        // Fallback to default
+      } finally {
+        clearTimeout(timeoutId);
       }
-    } catch {
-      // Fallback to default
     }
 
-    const isEn = getCurrentLanguage() === 'en';
+    const isEn = lang === 'en';
     return isEn
       ? `GPS Coordinates (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`
       : `Tọa độ GPS (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`;

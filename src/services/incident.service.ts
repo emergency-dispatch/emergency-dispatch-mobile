@@ -126,24 +126,26 @@ export const incidentService = {
     };
 
     for (let attempt = 0; attempt < 2; attempt++) {
+      let response: BackendApiResponse<IncidentResponseDto>;
       try {
-        const response = await apiService.post<BackendApiResponse<IncidentResponseDto>>(
+        response = await apiService.post<BackendApiResponse<IncidentResponseDto>>(
           Endpoints.INCIDENTS.BASE,
           payload
         );
-        if (!response.success || !response.data) {
-          throw new Error(response.message || (isEnLang() ? 'Unable to submit incident report.' : 'Không thể gửi báo cáo sự cố.'));
-        }
-        return response.data;
       } catch (err: any) {
         const status = err?.response?.status;
-        const isTransient = !status || [502, 503, 504].includes(status);
+        const isTransient = Boolean(err?.isAxiosError) && (!status || [502, 503, 504].includes(status));
         if (attempt === 0 && isTransient) {
           await new Promise((r) => setTimeout(r, 800));
           continue;
         }
         throw err;
       }
+
+      if (!response.success || !response.data) {
+        throw new Error(response.message || (isEnLang() ? 'Unable to submit incident report.' : 'Không thể gửi báo cáo sự cố.'));
+      }
+      return response.data;
     }
 
     throw new Error(isEnLang() ? 'Unable to submit incident report.' : 'Không thể gửi báo cáo sự cố.');

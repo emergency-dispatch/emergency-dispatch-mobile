@@ -140,13 +140,13 @@ export const mediaService = {
 
     const baseUrl = AppConfig.API_BASE_URL.replace(/\/+$/, '');
     const uploadUrl = `${baseUrl}${Endpoints.MEDIA.UPLOAD}`;
-    const token = await storage.getItem<string>(AppConfig.STORAGE_KEYS.AUTH_TOKEN).catch(() => null);
+    let token = await storage.getItem<string>(AppConfig.STORAGE_KEYS.AUTH_TOKEN).catch(() => null);
     const acceptLanguage = isEn() ? 'en-US,en;q=0.9,vi;q=0.8' : 'vi-VN,vi;q=0.9,en;q=0.8';
     const isAudio = inferredMime.startsWith('audio/');
     const timeoutMs = isAudio ? 25_000 : 35_000;
 
     // Dùng fetch native thay vì Axios multipart để OkHttp Android tự sinh boundary chuẩn,
-    // và retry 1 lần khi mạng chập chờn / Render vừa wake-up (502/503/504).
+    // và retry 1 lần khi mạng chập chờn / Render vừa wake-up (502/503/504) hoặc refresh token khi 401.
     let lastError: Error | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       const formData = new FormData();
@@ -158,8 +158,9 @@ export const mediaService = {
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let res: Response;
       try {
-        const res = await fetch(uploadUrl, {
+        res = await fetch(uploadUrl, {
           method: 'POST',
           headers: {
             Accept: 'application/json',
@@ -169,48 +170,79 @@ export const mediaService = {
           body: formData,
           signal: controller.signal,
         });
-
-        const rawText = await res.text();
-        let parsed: BackendApiResponse<MediaUploadResult> | null = null;
-        try {
-          parsed = rawText ? (JSON.parse(rawText) as BackendApiResponse<MediaUploadResult>) : null;
-        } catch {
-          parsed = null;
-        }
-
-        if (res.ok && parsed?.success && parsed.data?.url) {
-          return parsed.data;
-        }
-
-        const msg =
-          parsed?.message ||
-          (Array.isArray(parsed?.errors) && parsed.errors.length > 0 ? parsed.errors.join('\n') : '') ||
-          (isEn() ? `Upload failed (HTTP ${res.status}).` : `Tải tệp lên thất bại (HTTP ${res.status}).`);
-        lastError = new Error(msg);
-
-        // Chỉ retry khi lỗi gateway/tạm thời từ server (502/503/504)
-        if (attempt === 0 && [502, 503, 504].includes(res.status)) {
-          await new Promise((r) => setTimeout(r, 800));
-          continue;
-        }
-        throw lastError;
       } catch (err: any) {
+        clearTimeout(timer);
         const isAbort = err?.name === 'AbortError';
-        const isTransient = isAbort || !err?.message || /network|failed to fetch|timeout|502|503|504/i.test(String(err.message));
         lastError = isAbort
           ? new Error(isEn() ? 'Upload timed out. Please check your network.' : 'Tải tệp quá thời gian. Vui lòng kiểm tra kết nối mạng.')
           : err instanceof Error
           ? err
           : new Error(isEn() ? 'Failed to upload file to server.' : 'Tải tệp lên máy chủ thất bại.');
-
-        if (attempt === 0 && isTransient) {
+        if (attempt === 0) {
           await new Promise((r) => setTimeout(r, 800));
           continue;
         }
         throw lastError;
-      } finally {
-        clearTimeout(timer);
       }
+      clearTimeout(timer);
+
+      if (res.status === 401 && attempt === 0) {
+        // Nếu JWT hết hạn (60p), thử refresh token trước khi retry upload (quan trọng với audio token)
+        try {
+          const refreshToken = await storage.getItem<string>(AppConfig.STORAGE_KEYS.REFRESH_TOKEN);
+          if (refreshToken) {
+            const refRes = await fetch(`${baseUrl}/auth/refresh`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({ refreshToken }),
+            });
+            const refJson = (await refRes.json().catch(() => null)) as {
+              success?: boolean;
+              data?: { accessToken?: string; refreshToken?: string };
+            } | null;
+            if (refRes.ok && refJson?.success && refJson.data?.accessToken) {
+              token = refJson.data.accessToken;
+              await storage.setItem(AppConfig.STORAGE_KEYS.AUTH_TOKEN, token);
+              if (refJson.data.refreshToken) {
+                await storage.setItem(AppConfig.STORAGE_KEYS.REFRESH_TOKEN, refJson.data.refreshToken);
+              }
+              continue;
+            }
+          }
+        } catch {
+          // ignore and fall through
+        }
+        // Photo upload không yêu cầu đăng nhập — bỏ header Authorization hết hạn rồi thử lại
+        if (!isAudio) {
+          token = null;
+          continue;
+        }
+      }
+
+      const rawText = await res.text();
+      let parsed: BackendApiResponse<MediaUploadResult> | null = null;
+      try {
+        parsed = rawText ? (JSON.parse(rawText) as BackendApiResponse<MediaUploadResult>) : null;
+      } catch {
+        parsed = null;
+      }
+
+      if (res.ok && parsed?.success && parsed.data?.url) {
+        return parsed.data;
+      }
+
+      const msg =
+        parsed?.message ||
+        (Array.isArray(parsed?.errors) && parsed.errors.length > 0 ? parsed.errors.join('\n') : '') ||
+        (isEn() ? `Upload failed (HTTP ${res.status}).` : `Tải tệp lên thất bại (HTTP ${res.status}).`);
+      lastError = new Error(msg);
+
+      // Chỉ retry khi lỗi gateway/tạm thời từ server (502/503/504), không retry 4xx
+      if (attempt === 0 && [502, 503, 504].includes(res.status)) {
+        await new Promise((r) => setTimeout(r, 800));
+        continue;
+      }
+      throw lastError;
     }
 
     throw lastError || new Error(isEn() ? 'Failed to upload file to server.' : 'Tải tệp lên máy chủ thất bại.');

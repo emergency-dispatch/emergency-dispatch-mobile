@@ -26,7 +26,13 @@ describe('incidentService (SOS, reports, unlink, supplements & tracking)', () =>
 
     const res = await incidentService.createIncident(payload);
     expect(res).toEqual(created);
-    expect(postSpy).toHaveBeenCalledWith('/incidents', payload);
+    expect(postSpy).toHaveBeenCalledWith(
+      '/incidents',
+      expect.objectContaining({
+        ...payload,
+        idempotencyKey: expect.stringMatching(/^mob_/),
+      }),
+    );
   });
 
   it('throws server error when createIncident returns unsuccessful response', async () => {

@@ -37,14 +37,24 @@ describe('mediaService & signaturePng rasterizer', () => {
   });
 
   it('uploadMedia upgrades http URL to https and normalizes non-Cloudinary mock URL', async () => {
-    vi.spyOn(apiService, 'post')
+    vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce({
-        success: true,
-        data: { url: 'http://res.cloudinary.com/demo/image/upload/v1/a.jpg', mediaType: 0 },
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            success: true,
+            data: { url: 'http://res.cloudinary.com/demo/image/upload/v1/a.jpg', mediaType: 0 },
+          }),
       } as any)
       .mockResolvedValueOnce({
-        success: true,
-        data: { url: 'https://images.unsplash.com/photo-1', publicId: 'scene_42', mediaType: 0 },
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            success: true,
+            data: { url: 'https://images.unsplash.com/photo-1', publicId: 'scene_42', mediaType: 0 },
+          }),
       } as any);
 
     const secureUrl = await mediaService.uploadMedia({ uri: 'file:///photo.jpg' });

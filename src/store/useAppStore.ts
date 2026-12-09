@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { NativeModules, TurboModuleRegistry } from 'react-native';
 import { User, UserRole, DEMO_CITIZEN_USER, DEMO_STAFF_USER } from '../types/models';
 import { UserDto } from '../types/auth';
 import { storage } from '../services/storage';
@@ -166,6 +167,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         currentUser?.id ? storage.removeItem(`LAST_SOS_REPORTED_AT_${currentUser.id}`) : Promise.resolve(),
         currentRefresh ? authService.logout(currentRefresh) : Promise.resolve(),
         Promise.resolve().then(async () => {
+          if (!TurboModuleRegistry?.get?.('RNGoogleSignin') && !NativeModules?.RNGoogleSignin) {
+            return;
+          }
           try {
             // eslint-disable-next-line @typescript-eslint/no-var-requires
             const { GoogleSignin } = require('@react-native-google-signin/google-signin');

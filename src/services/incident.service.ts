@@ -403,7 +403,7 @@ export const incidentService = {
       try {
         const response = await apiService.get<
           BackendApiResponse<{ values?: { reportCooldownMinutes?: number }; reportCooldownMinutes?: number }>
-        >(Endpoints.SETTINGS.CITIZEN_INCIDENT_ALERTS);
+        >(Endpoints.SETTINGS.CITIZEN_INCIDENT_ALERTS, { timeout: 5000 });
         const data = response.data;
         const rawMinutes = data?.values?.reportCooldownMinutes ?? data?.reportCooldownMinutes;
         if (typeof rawMinutes === 'number' && Number.isFinite(rawMinutes)) {

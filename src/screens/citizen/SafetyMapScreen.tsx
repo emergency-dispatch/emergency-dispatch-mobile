@@ -155,6 +155,27 @@ export const SafetyMapScreen: React.FC = () => {
   const lastCenteredIncidentIdRef = useRef<string | null>(null);
   const isLoadingMapDataRef = useRef(false);
   const pinRequestIdRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const isTriggeringSosRef = useRef(false);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Immediately close SOS modals if user logs out while an async check is in flight
+  useEffect(() => {
+    if (!isAuthenticated) {
+      isTriggeringSosRef.current = false;
+      setIsSosCameraVisible(false);
+      setIsSosConfirmModalVisible(false);
+      setIsSosSuccessModalVisible(false);
+      setOutOfAreaInfo({ visible: false });
+      setPendingSosAsset(null);
+      setPendingSosAudio(null);
+    }
+  }, [isAuthenticated]);
 
   // Reset centered incident tracker when tracking target changes
   useEffect(() => {
@@ -1268,15 +1289,14 @@ export const SafetyMapScreen: React.FC = () => {
     Keyboard.dismiss();
 
     const reqId = ++pinRequestIdRef.current;
+    const resolvingLabel = currentLang === 'en' ? 'Resolving address...' : 'Đang xác định địa chỉ...';
     const fallbackCoords = `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
-    // Drop pin immediately so the map responds in 0ms instead of waiting on reverse geocode
+    // Drop pin immediately with clean loading text (never flash raw lat/lng in UI while resolving)
     setPickedLocation({
       latitude: coords.latitude,
       longitude: coords.longitude,
-      address: fallbackCoords,
+      address: resolvingLabel,
     });
-    setLocation(coords.latitude, coords.longitude, fallbackCoords, true);
-    setSearchQuery(fallbackCoords);
     setIsGeocoding(true);
 
     try {
@@ -1298,7 +1318,14 @@ export const SafetyMapScreen: React.FC = () => {
       setLocation(coords.latitude, coords.longitude, displayAddress, true);
       setSearchQuery(displayAddress);
     } catch {
-      // keep optimistic pin
+      if (pinRequestIdRef.current === reqId) {
+        setPickedLocation({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          address: fallbackCoords,
+        });
+        setLocation(coords.latitude, coords.longitude, fallbackCoords, true);
+      }
     } finally {
       if (pinRequestIdRef.current === reqId) {
         setIsGeocoding(false);
@@ -1408,12 +1435,19 @@ export const SafetyMapScreen: React.FC = () => {
   };
 
   const handleSosAtPickedLocation = async () => {
+    if (isTriggeringSosRef.current || isSendingSos) return;
     if (!requireSosAuth(isAuthenticated, navigation as any, t)) return;
     const targetLat = pickedLocation?.latitude ?? userCoords.latitude;
     const targetLng = pickedLocation?.longitude ?? userCoords.longitude;
 
+    isTriggeringSosRef.current = true;
     try {
-      const areaCheck = await incidentService.checkOutsideServiceArea(targetLat, targetLng);
+      const [areaCheck, cooldownMs] = await Promise.all([
+        incidentService.checkOutsideServiceArea(targetLat, targetLng),
+        incidentService.getReportCooldownMs(),
+      ]);
+      if (!isMountedRef.current || !useAppStore.getState().isAuthenticated) return;
+
       if (areaCheck.isOutside) {
         setOutOfAreaInfo({
           visible: true,
@@ -1426,11 +1460,10 @@ export const SafetyMapScreen: React.FC = () => {
         return;
       }
 
-      // Check cooldown
-      const cooldownMs = await incidentService.getReportCooldownMs();
       if (cooldownMs > 0) {
         const cooldownKey = user?.id ? `LAST_SOS_REPORTED_AT_${user.id}` : 'LAST_SOS_REPORTED_AT';
         const last = await storage.getItem<number>(cooldownKey);
+        if (!isMountedRef.current || !useAppStore.getState().isAuthenticated) return;
         if (last && Date.now() - Number(last) < cooldownMs) {
           const remaining = Math.ceil((cooldownMs - (Date.now() - Number(last))) / 1000);
           const m = Math.floor(remaining / 60);
@@ -1448,7 +1481,11 @@ export const SafetyMapScreen: React.FC = () => {
 
       setIsSosCameraVisible(true);
     } catch {
-      setIsSosConfirmModalVisible(true);
+      if (isMountedRef.current && useAppStore.getState().isAuthenticated) {
+        setIsSosConfirmModalVisible(true);
+      }
+    } finally {
+      isTriggeringSosRef.current = false;
     }
   };
 

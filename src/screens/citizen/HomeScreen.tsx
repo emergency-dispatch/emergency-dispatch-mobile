@@ -76,8 +76,31 @@ export const HomeScreen: React.FC = () => {
   const [pendingSosAudio, setPendingSosAudio] = useState<PendingAudioDraft | null>(null);
   const [activeIncident, setActiveIncident] = useState<IncidentResponseDto | null>(null);
   const [isSendingSos, setIsSendingSos] = useState(false);
+  const [isCheckingSos, setIsCheckingSos] = useState(false);
   const [sosSendingLoadingText, setSosSendingLoadingText] = useState('');
   const [isSosPressing, setIsSosPressing] = useState(false);
+  const isMountedRef = useRef(true);
+  const isTriggeringSosRef = useRef(false);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Immediately abort and dismiss all SOS modals if the user logs out mid-flow
+  useEffect(() => {
+    if (!isAuthenticated) {
+      isTriggeringSosRef.current = false;
+      setIsCheckingSos(false);
+      setIsSosCameraVisible(false);
+      setIsSosConfirmModalVisible(false);
+      setIsSosSuccessModalVisible(false);
+      setOutOfAreaInfo({ visible: false });
+      setPendingSosAsset(null);
+      setPendingSosAudio(null);
+    }
+  }, [isAuthenticated]);
   const [outOfAreaInfo, setOutOfAreaInfo] = useState<{
     visible: boolean;
     areaName?: string | null;
@@ -136,6 +159,7 @@ export const HomeScreen: React.FC = () => {
     };
 
     incidentService.getReportCooldownMs().then(computeRemaining).catch(() => { });
+    incidentService.getServiceArea().catch(() => { });
     syncCooldownFromStorage();
     const unsubFocus = navigation.addListener('focus', () => {
       syncCooldownFromStorage();
@@ -234,6 +258,7 @@ export const HomeScreen: React.FC = () => {
 
   // When SOS pulse button is held for 2s: require login, check service area, then open camera with crop, then open confirm modal
   const handleSosTriggered = async () => {
+    if (isTriggeringSosRef.current || isSendingSos) return;
     if (!requireSosAuth(isAuthenticated, navigation as any, t)) return;
     if (cooldownSeconds > 0) {
       const m = Math.floor(cooldownSeconds / 60);
@@ -246,9 +271,16 @@ export const HomeScreen: React.FC = () => {
       );
       return;
     }
+    isTriggeringSosRef.current = true;
+    setSosSendingLoadingText(
+      currentLang === 'en' ? 'Verifying GPS & rescue service area...' : 'Đang kiểm tra vị trí & phạm vi cứu hộ...'
+    );
+    setIsCheckingSos(true);
     try {
       const loc = await useLocationStore.getState().refreshLocation(false);
+      if (!isMountedRef.current || !useAppStore.getState().isAuthenticated) return;
       const areaCheck = await incidentService.checkOutsideServiceArea(loc.latitude, loc.longitude);
+      if (!isMountedRef.current || !useAppStore.getState().isAuthenticated) return;
       if (areaCheck.isOutside) {
         setOutOfAreaInfo({
           visible: true,
@@ -263,7 +295,12 @@ export const HomeScreen: React.FC = () => {
 
       setIsSosCameraVisible(true);
     } catch {
-      setIsSosConfirmModalVisible(true);
+      if (isMountedRef.current && useAppStore.getState().isAuthenticated) {
+        setIsSosConfirmModalVisible(true);
+      }
+    } finally {
+      isTriggeringSosRef.current = false;
+      if (isMountedRef.current) setIsCheckingSos(false);
     }
   };
 
@@ -545,7 +582,7 @@ export const HomeScreen: React.FC = () => {
             onSosTriggered={handleSosTriggered}
             holdDuration={2000}
             onPressStateChange={setIsSosPressing}
-            disabled={cooldownSeconds > 0}
+            disabled={cooldownSeconds > 0 || isCheckingSos || isSendingSos}
             cooldownSeconds={cooldownSeconds}
           />
 
@@ -578,7 +615,7 @@ export const HomeScreen: React.FC = () => {
       </ScrollView>
 
       {/* Fullscreen Emergency Dispatch Loading Overlay */}
-      {isSendingSos && (
+      {(isSendingSos || isCheckingSos) && (
         <View style={styles.emergencyLoadingOverlay}>
           <View style={styles.emergencyLoadingCard}>
             <ActivityIndicator size="large" color="#DC2626" />

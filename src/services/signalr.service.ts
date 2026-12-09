@@ -22,6 +22,7 @@ class NativeSignalRClient {
   private startPromise: Promise<boolean> | null = null;
   private keepAliveTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
   private manuallyStopped = false;
   private hasConnectedBefore = false;
   private invocationCounter = 1;
@@ -53,6 +54,8 @@ class NativeSignalRClient {
     const negotiateUrl = `${baseHttp}${this.hubPath}/negotiate?negotiateVersion=1`;
 
     let connectionToken = '';
+    const controller = new AbortController();
+    const negotiateTimer = setTimeout(() => controller.abort(), 5000);
     try {
       const res = await fetch(negotiateUrl, {
         method: 'POST',
@@ -60,6 +63,7 @@ class NativeSignalRClient {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
+        signal: controller.signal,
       });
       if (res.ok) {
         const data = await res.json();
@@ -67,6 +71,8 @@ class NativeSignalRClient {
       }
     } catch {
       return false;
+    } finally {
+      clearTimeout(negotiateTimer);
     }
 
     const wsBase = baseHttp.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
@@ -82,6 +88,7 @@ class NativeSignalRClient {
         this.ws = socket;
 
         socket.onopen = () => {
+          this.reconnectAttempt = 0;
           this.buffer = '';
           socket.send(JSON.stringify({ protocol: 'json', version: 1 }) + RECORD_SEP);
           this.startKeepAlive();
@@ -185,12 +192,15 @@ class NativeSignalRClient {
 
   private scheduleReconnect(): void {
     if (this.reconnectTimer || this.handlers.size === 0) return;
+    // Exponential backoff (1.5s -> 3s -> 6s -> 12s -> max 20s) so cold/offline BE never storms the JS thread
+    const delayMs = Math.min(20000, 1500 * Math.pow(2, Math.min(this.reconnectAttempt, 4)));
+    this.reconnectAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.manuallyStopped) {
         void this.start();
       }
-    }, 1500);
+    }, delayMs);
   }
 
   public isConnected(): boolean {
@@ -258,6 +268,7 @@ class NativeSignalRClient {
 
   public stop(): void {
     this.manuallyStopped = true;
+    this.reconnectAttempt = 0;
     this.stopKeepAlive();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);

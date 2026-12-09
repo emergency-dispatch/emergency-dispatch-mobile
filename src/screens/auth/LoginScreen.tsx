@@ -11,6 +11,8 @@ import {
   Switch,
   Animated,
   Easing,
+  NativeModules,
+  TurboModuleRegistry,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -46,8 +48,11 @@ import { AppConfig } from '../../constants/config';
 type GoogleSigninPkg = typeof import('@react-native-google-signin/google-signin');
 
 const loadGoogleSignin = (): GoogleSigninPkg | null => {
+  // Kiểm tra non-enforcing trước khi require để không kích hoạt Invariant Violation trên Expo Go
+  if (!TurboModuleRegistry?.get?.('RNGoogleSignin') && !NativeModules?.RNGoogleSignin) {
+    return null;
+  }
   try {
-    // Lazy require để không crash khi mở bằng Expo Go (không có native module RNGoogleSignin)
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     return require('@react-native-google-signin/google-signin') as GoogleSigninPkg;
   } catch {

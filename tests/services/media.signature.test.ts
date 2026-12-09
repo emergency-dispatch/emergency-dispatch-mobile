@@ -36,29 +36,27 @@ describe('mediaService & signaturePng rasterizer', () => {
     expect(largeBytes.readUInt32BE(20)).toBe(400);
   });
 
-  it('uploadMedia upgrades http URL to https and normalizes non-Cloudinary mock URL', async () => {
-    vi.spyOn(globalThis, 'fetch')
+  it('uploadMedia uses Axios multipart (not Expo fetch), retries once on 503, upgrades http URL, and normalizes non-Cloudinary URL', async () => {
+    const postSpy = vi
+      .spyOn(apiService, 'post')
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 503 } })
       .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        text: async () =>
-          JSON.stringify({
-            success: true,
-            data: { url: 'http://res.cloudinary.com/demo/image/upload/v1/a.jpg', mediaType: 0 },
-          }),
+        success: true,
+        data: { url: 'http://res.cloudinary.com/demo/image/upload/v1/a.jpg', mediaType: 0 },
       } as any)
       .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        text: async () =>
-          JSON.stringify({
-            success: true,
-            data: { url: 'https://images.unsplash.com/photo-1', publicId: 'scene_42', mediaType: 0 },
-          }),
+        success: true,
+        data: { url: 'https://images.unsplash.com/photo-1', publicId: 'scene_42', mediaType: 0 },
       } as any);
 
     const secureUrl = await mediaService.uploadMedia({ uri: 'file:///photo.jpg' });
     expect(secureUrl).toBe('https://res.cloudinary.com/demo/image/upload/v1/a.jpg');
+    expect(postSpy).toHaveBeenCalledTimes(2);
+    expect(postSpy.mock.calls[0][2]).toEqual(
+      expect.objectContaining({
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }),
+    );
 
     const normalized = await mediaService.uploadMedia({ uri: 'file:///photo2.jpg' });
     expect(normalized).toBe('https://res.cloudinary.com/dignpno2i/image/upload/scene_42.jpg');

@@ -118,16 +118,35 @@ export const incidentService = {
    * Tự kích hoạt mô hình AI Vision-Language chấm điểm Severity.
    */
   async createIncident(dto: CreateIncidentDto): Promise<IncidentResponseDto> {
-    const response = await apiService.post<BackendApiResponse<IncidentResponseDto>>(
-      Endpoints.INCIDENTS.BASE,
-      dto
-    );
+    const payload: CreateIncidentDto = {
+      ...dto,
+      idempotencyKey:
+        dto.idempotencyKey ||
+        `mob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
+    };
 
-    if (!response.success || !response.data) {
-      throw new Error(response.message || (isEnLang() ? 'Unable to submit incident report.' : 'Không thể gửi báo cáo sự cố.'));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await apiService.post<BackendApiResponse<IncidentResponseDto>>(
+          Endpoints.INCIDENTS.BASE,
+          payload
+        );
+        if (!response.success || !response.data) {
+          throw new Error(response.message || (isEnLang() ? 'Unable to submit incident report.' : 'Không thể gửi báo cáo sự cố.'));
+        }
+        return response.data;
+      } catch (err: any) {
+        const status = err?.response?.status;
+        const isTransient = !status || [502, 503, 504].includes(status);
+        if (attempt === 0 && isTransient) {
+          await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
+        throw err;
+      }
     }
 
-    return response.data;
+    throw new Error(isEnLang() ? 'Unable to submit incident report.' : 'Không thể gửi báo cáo sự cố.');
   },
 
   /**
@@ -347,7 +366,8 @@ export const incidentService = {
     inFlightServiceArea = (async () => {
       try {
         const response = await apiService.get<BackendApiResponse<ServiceAreaDto | { values: ServiceAreaDto }>>(
-          Endpoints.SETTINGS.SERVICE_AREA
+          Endpoints.SETTINGS.SERVICE_AREA,
+          { timeout: 6000 }
         );
         if (!response.data) return cachedServiceArea ?? null;
         const data = response.data as any;

@@ -1457,9 +1457,15 @@ export const SafetyMapScreen: React.FC = () => {
       }
 
       const activeAudio = submittedAudio ?? pendingSosAudio;
+      // Ghi âm hiện trường là tùy chọn — lỗi upload audio (file ngắn 0s, mạng yếu) không được phép làm hỏng SOS
       const [uploadedPhotoUrl, uploadedAudio] = await Promise.all([
         mediaService.uploadMedia(pendingSosAsset),
-        activeAudio?.uri ? mediaService.uploadAudioAttachment(activeAudio) : Promise.resolve(null),
+        activeAudio?.uri
+          ? mediaService.uploadAudioAttachment(activeAudio).catch((err) => {
+              console.warn('Optional SOS audio upload skipped:', err?.message);
+              return null;
+            })
+          : Promise.resolve(null),
       ]);
       if (!uploadedPhotoUrl) {
         throw new Error(

@@ -61,6 +61,7 @@ export interface CreateIncidentDto {
   mediaUrls?: string[];
   audioAttachments?: AudioAttachmentInputDto[];
   reportedEventType?: 'FireExplosion' | 'TrafficAccident';
+  idempotencyKey?: string;
 }
 
 export interface LinkedToIncidentDto {

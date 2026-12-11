@@ -134,7 +134,10 @@ export const incidentService = {
         );
       } catch (err: any) {
         const status = err?.response?.status;
-        const isTransient = Boolean(err?.isAxiosError) && (!status || [502, 503, 504].includes(status));
+        const isTransient =
+          Boolean(err?.isAxiosError) &&
+          err?.code !== 'ECONNABORTED' &&
+          (!status || [502, 503, 504].includes(status));
         if (attempt === 0 && isTransient) {
           await new Promise((r) => setTimeout(r, 800));
           continue;

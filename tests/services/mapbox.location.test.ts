@@ -209,4 +209,22 @@ describe('mapboxService & locationService', () => {
     expect(telemetryLoc.address).toBe('');
     expect(reverseSpy).not.toHaveBeenCalled();
   });
+
+  it('reverseGeocode falls back to native OS Location.reverseGeocodeAsync when Mapbox and Nominatim fail', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: false, status: 403 } as any)
+      .mockResolvedValueOnce({ ok: false, status: 429 } as any);
+    vi.mocked(Location.reverseGeocodeAsync).mockResolvedValueOnce([
+      {
+        streetNumber: 'E2a-7',
+        street: 'Đường D1',
+        district: 'Long Thạnh Mỹ',
+        subregion: 'TP. Thủ Đức',
+        city: 'TP. Hồ Chí Minh',
+      } as any,
+    ]);
+
+    const addr = await mapboxService.reverseGeocode(10.8419, 106.8099);
+    expect(addr).toBe('E2a-7 Đường D1, Long Thạnh Mỹ, TP. Thủ Đức, TP. Hồ Chí Minh');
+  });
 });

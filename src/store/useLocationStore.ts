@@ -43,8 +43,14 @@ export const useLocationStore = create<LocationState>((set, get) => ({
 
   refreshLocation: async (force = false) => {
     const state = get();
-    // Return custom or cached location if not forced
-    if (!force && (state.isCustomLocation || (state.hasLoadedInitialLocation && !state.isFetchingLocation))) {
+    const isCoordFallbackAddress =
+      state.address.startsWith('Tọa độ GPS') || state.address.startsWith('GPS Coordinates');
+    // Return custom or cached location if not forced (re-resolve if previous geocode fell back to raw coords)
+    if (
+      !force &&
+      (state.isCustomLocation ||
+        (state.hasLoadedInitialLocation && !state.isFetchingLocation && !isCoordFallbackAddress))
+    ) {
       return {
         latitude: state.coords.latitude,
         longitude: state.coords.longitude,

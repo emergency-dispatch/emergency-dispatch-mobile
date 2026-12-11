@@ -1,3 +1,4 @@
+import * as Location from 'expo-location';
 import { getCurrentLanguage } from '../i18n';
 
 export const MAPBOX_ACCESS_TOKEN =
@@ -96,14 +97,14 @@ class MapboxService {
       }
     }
 
-    // 2. Robust fallback via OpenStreetMap Nominatim (3.5s timeout)
+    // 2. Robust fallback via OpenStreetMap Nominatim (5s timeout)
     {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
       try {
-        const osmUrl = `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json&accept-language=vi`;
+        const osmUrl = `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json&accept-language=${lang}`;
         const res = await fetch(osmUrl, {
-          headers: { 'User-Agent': 'EmergencyDispatchApp/1.0' },
+          headers: { 'User-Agent': 'ResQ-EmergencyDispatch-Mobile/1.0.2' },
           signal: controller.signal,
         });
         if (res.ok) {
@@ -116,10 +117,41 @@ class MapboxService {
           }
         }
       } catch {
-        // Fallback to default
+        // Fallback to native OS geocoder below
       } finally {
         clearTimeout(timeoutId);
       }
+    }
+
+    // 3. Native OS Geocoder (Google Play Services on Android / CoreLocation on iOS — no external API key or OSM rate limit)
+    try {
+      let nativeTimer: ReturnType<typeof setTimeout> | undefined;
+      const nativeHits = await Promise.race([
+        Location.reverseGeocodeAsync({ latitude, longitude }).catch(() => []),
+        new Promise<Location.LocationGeocodedAddress[]>((resolve) => {
+          nativeTimer = setTimeout(() => resolve([]), 3000);
+        }),
+      ]).finally(() => {
+        if (nativeTimer) clearTimeout(nativeTimer);
+      });
+      const hit = nativeHits?.[0];
+      if (hit) {
+        const streetLine = [hit.streetNumber, hit.street].filter(Boolean).join(' ').trim();
+        const parts = Array.from(
+          new Set(
+            [streetLine || hit.name, hit.district, hit.subregion, hit.city || hit.region]
+              .map((p) => (p || '').trim())
+              .filter((p) => Boolean(p) && !/^[0-9A-Z]{4}\+[0-9A-Z]{2,}/.test(p))
+          )
+        );
+        if (parts.length > 0) {
+          const addr = parts.slice(0, 4).join(', ');
+          reverseGeocodeCache.set(cacheKey, { address: addr, ts: Date.now() });
+          return addr;
+        }
+      }
+    } catch {
+      // Fallback to raw coordinates
     }
 
     const isEn = lang === 'en';

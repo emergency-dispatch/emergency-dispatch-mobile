@@ -391,16 +391,8 @@ export const HomeScreen: React.FC = () => {
         );
       }
 
-      // Ghi âm hiện trường là tùy chọn — lỗi upload audio (file ngắn 0s, mạng yếu) không được phép làm hỏng SOS
-      const [uploadedPhotoUrl, uploadedAudio] = await Promise.all([
-        mediaService.uploadMedia(pendingSosAsset),
-        activeAudio?.uri
-          ? mediaService.uploadAudioAttachment(activeAudio).catch((err) => {
-              console.warn('Optional SOS audio upload skipped:', err?.message);
-              return null;
-            })
-          : Promise.resolve(null),
-      ]);
+      // Tải ảnh bắt buộc trước để không chia băng thông upload trên mạng di động; audio tùy chọn tải sau
+      const uploadedPhotoUrl = await mediaService.uploadMedia(pendingSosAsset);
       if (!uploadedPhotoUrl) {
         throw new Error(
           currentLang === 'en'
@@ -408,6 +400,12 @@ export const HomeScreen: React.FC = () => {
             : 'Không thể tải ảnh hiện trường bắt buộc lên hệ thống.'
         );
       }
+      const uploadedAudio = activeAudio?.uri
+        ? await mediaService.uploadAudioAttachment(activeAudio).catch((err) => {
+            console.warn('Optional SOS audio upload skipped:', err?.message);
+            return null;
+          })
+        : null;
       const mediaUrls: string[] = [uploadedPhotoUrl];
       const audioAttachments = uploadedAudio ? [uploadedAudio] : [];
 

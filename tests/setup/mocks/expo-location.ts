@@ -5,3 +5,4 @@ export const getForegroundPermissionsAsync = vi.fn(async () => ({ status: 'grant
 export const requestForegroundPermissionsAsync = vi.fn(async () => ({ status: 'granted' }));
 export const getLastKnownPositionAsync = vi.fn(async () => null);
 export const getCurrentPositionAsync = vi.fn(async () => null);
+export const reverseGeocodeAsync = vi.fn(async () => []);

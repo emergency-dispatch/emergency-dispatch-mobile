@@ -43,6 +43,7 @@ export const SosCameraModal: React.FC<SosCameraModalProps> = ({
   const cameraRef = useRef<CameraView | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [facing, setFacing] = useState<'back' | 'front'>('back');
+  const [pictureSize, setPictureSize] = useState<string | undefined>(undefined);
   const [isCameraReady, setIsCameraReady] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
 
@@ -114,7 +115,7 @@ export const SosCameraModal: React.FC<SosCameraModalProps> = ({
     if (isCapturing || !cameraRef.current || !isCameraReady) return;
     setIsCapturing(true);
     try {
-      const pic = await cameraRef.current.takePictureAsync({ quality: 0.55, shutterSound: false });
+      const pic = await cameraRef.current.takePictureAsync({ quality: 0.45, shutterSound: false });
       if (!pic?.uri) {
         Alert.alert(
           isEn ? 'Photo Required' : 'Cần ảnh hiện trường',
@@ -199,7 +200,28 @@ export const SosCameraModal: React.FC<SosCameraModalProps> = ({
             ref={cameraRef}
             style={StyleSheet.absoluteFill}
             facing={facing}
-            onCameraReady={() => setIsCameraReady(true)}
+            pictureSize={pictureSize}
+            onCameraReady={() => {
+              setIsCameraReady(true);
+              // Cap resolution on 25MP/48MP/64MP Android sensors so SOS photos stay ~150-300KB instead of 5-10MB
+              cameraRef.current
+                ?.getAvailablePictureSizesAsync?.()
+                .then((sizes) => {
+                  if (!Array.isArray(sizes) || sizes.length === 0) return;
+                  const parsed = sizes
+                    .map((raw) => {
+                      const m = /^(\d+)x(\d+)$/i.exec(raw.trim());
+                      return m ? { raw, maxDim: Math.max(Number(m[1]), Number(m[2])) } : null;
+                    })
+                    .filter((x): x is { raw: string; maxDim: number } => Boolean(x))
+                    .sort((a, b) => a.maxDim - b.maxDim);
+                  const ideal =
+                    parsed.filter((s) => s.maxDim >= 800 && s.maxDim <= 1600).pop() ||
+                    parsed.find((s) => s.maxDim >= 800);
+                  if (ideal) setPictureSize(ideal.raw);
+                })
+                .catch(() => { });
+            }}
             onMountError={() => setIsCameraReady(false)}
           />
         ) : (

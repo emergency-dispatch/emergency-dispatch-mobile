@@ -85,6 +85,8 @@ apiClient.interceptors.response.use(
         '1. Backend đang chạy tại cổng 5000.\n' +
         '2. Nếu dùng điện thoại thật qua Wi-Fi, hãy chạy lệnh:\n' +
         '   dotnet run --urls "http://0.0.0.0:5000"';
+    } else if (error.code === 'ECONNABORTED') {
+      error.message = 'Kết nối máy chủ quá thời gian phản hồi. Vui lòng thử lại.';
     } else if (!error.response || error.message === 'Network Error') {
       error.message = `Không thể kết nối đến máy chủ (${AppConfig.API_BASE_URL}). Vui lòng kiểm tra kết nối mạng.`;
     } else if (error.response?.data) {

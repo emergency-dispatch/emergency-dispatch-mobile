@@ -137,16 +137,18 @@ export const mediaService = {
       : `${rawName}.${inferredMime.startsWith('audio/') ? 'm4a' : 'jpg'}`;
 
     const isAudio = inferredMime.startsWith('audio/');
-    const timeoutMs = isAudio ? 25_000 : 35_000;
+    const timeoutMs = isAudio ? 15_000 : 45_000;
+    const normalizedUri =
+      asset.uri.startsWith('/') ? `file://${asset.uri}` : asset.uri;
 
     // Dùng Axios (XMLHttpRequest -> OkHttp native multipart trên Android/iOS) vì Expo SDK 58 Winter fetch
     // không hỗ trợ { uri, name, type } trong FormData (ném lỗi "Unsupported FormDataPart implementation").
-    // Retry 1 lần khi mạng chập chờn / Render vừa wake-up (502/503/504); 401 refresh do apiClient interceptor xử lý.
+    // Retry 1 lần khi mạng rớt nhanh / Render vừa wake-up (502/503/504); không retry sau timeout dài để tránh quay 90s.
     let lastError: Error | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       const formData = new FormData();
       formData.append('file', {
-        uri: asset.uri,
+        uri: normalizedUri,
         name: cleanFileName,
         type: inferredMime,
       } as any);
@@ -166,15 +168,16 @@ export const mediaService = {
         );
       } catch (err: any) {
         const status = err?.response?.status;
+        const isTimeout = err?.code === 'ECONNABORTED';
         const isTransient =
           Boolean(err?.isAxiosError) &&
-          (!status || status === 502 || status === 503 || status === 504 || err?.code === 'ECONNABORTED');
-        lastError =
-          err?.code === 'ECONNABORTED'
-            ? new Error(isEn() ? 'Upload timed out. Please check your network.' : 'Tải tệp quá thời gian. Vui lòng kiểm tra kết nối mạng.')
-            : err instanceof Error
-            ? err
-            : new Error(isEn() ? 'Failed to upload file to server.' : 'Tải tệp lên máy chủ thất bại.');
+          !isTimeout &&
+          (!status || status === 502 || status === 503 || status === 504);
+        lastError = isTimeout
+          ? new Error(isEn() ? 'Upload timed out. Please check your network.' : 'Tải tệp quá thời gian. Vui lòng thử lại.')
+          : err instanceof Error
+          ? err
+          : new Error(isEn() ? 'Failed to upload file to server.' : 'Tải tệp lên máy chủ thất bại.');
 
         // Nếu 401 với ảnh thường sau khi interceptor đã dọn token hết hạn, thử lại 1 lần không kèm token
         if (attempt === 0 && (isTransient || (status === 401 && !isAudio))) {

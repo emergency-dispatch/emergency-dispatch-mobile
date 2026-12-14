@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as Location from 'expo-location';
-import { mapboxService, isValidVietnamRoute } from '@/services/mapbox.service';
+import { mapboxService, isValidVietnamRoute, isRawCoordinateAddress } from '@/services/mapbox.service';
 import { locationService, isCoordinatesInVietnam, DEFAULT_VN_LOCATION } from '@/services/location.service';
 import { useLocationStore } from '@/store/useLocationStore';
 import i18n from '@/i18n';
@@ -23,7 +23,7 @@ describe('mapboxService & locationService', () => {
     expect(addr).toBe('Khu CNC, TP. Thủ Đức, TP.HCM');
   });
 
-  it('reverseGeocode falls back to OSM Nominatim (max 4 segments) and then GPS coordinates', async () => {
+  it('reverseGeocode falls back across Native OS, OSM Nominatim, Photon and then GPS coordinates', async () => {
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce({ ok: false, status: 500 } as any)
       .mockResolvedValueOnce({
@@ -37,13 +37,36 @@ describe('mapboxService & locationService', () => {
     const osmAddr = await mapboxService.reverseGeocode(10.8415, 106.8098);
     expect(osmAddr).toBe('FPT University, D1, Long Thanh My, Thu Duc');
 
+    // Photon fallback when Mapbox & OSM fail
     vi.spyOn(globalThis, 'fetch')
       .mockRejectedValueOnce(new Error('Mapbox down'))
-      .mockRejectedValueOnce(new Error('OSM down'));
+      .mockRejectedValueOnce(new Error('OSM rate limited'))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          features: [
+            { properties: { name: 'FPT Software', street: 'Đường D1', district: 'Long Thạnh Mỹ', city: 'TP. Thủ Đức' } },
+          ],
+        }),
+      } as any);
+    const photonAddr = await mapboxService.reverseGeocode(10.8477, 106.8026);
+    expect(photonAddr).toBe('FPT Software, Đường D1, Long Thạnh Mỹ, TP. Thủ Đức');
+
+    // All 4 geocoders fail -> raw GPS coordinates
+    vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new Error('Mapbox down'))
+      .mockRejectedValueOnce(new Error('OSM down'))
+      .mockRejectedValueOnce(new Error('Photon down'));
 
     await i18n.changeLanguage('en');
     const fallback = await mapboxService.reverseGeocode(10.8415, 106.8098);
     expect(fallback).toBe('GPS Coordinates (10.84150, 106.80980)');
+
+    expect(isRawCoordinateAddress('Tọa độ GPS (10.84776, 106.80266)')).toBe(true);
+    expect(isRawCoordinateAddress('10.84776, 106.80266')).toBe(true);
+    expect(isRawCoordinateAddress('Đang xác định địa chỉ...')).toBe(true);
+    expect(isRawCoordinateAddress('Đường D1, Khu Công nghệ cao, TP. Thủ Đức')).toBe(false);
   });
 
   it('searchLocation returns empty for blank query and sorts Mapbox hits by proximity', async () => {

@@ -1,5 +1,6 @@
 import { AppState, AppStateStatus } from 'react-native';
 import { AppConfig } from '../constants/config';
+import { getInMemoryAuthToken } from '../api/client';
 import { storage } from './storage';
 
 type Handler = (payload: any) => void;
@@ -47,7 +48,11 @@ class NativeSignalRClient {
   }
 
   private async connectInternal(): Promise<boolean> {
-    const token = await storage.getItem<string>(AppConfig.STORAGE_KEYS.AUTH_TOKEN).catch(() => null);
+    const cachedToken = getInMemoryAuthToken();
+    const token =
+      cachedToken !== undefined
+        ? cachedToken
+        : await storage.getItem<string>(AppConfig.STORAGE_KEYS.AUTH_TOKEN).catch(() => null);
     if (!token) return false;
 
     const baseHttp = getHubBaseUrl();

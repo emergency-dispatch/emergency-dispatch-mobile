@@ -13,7 +13,6 @@ import {
   AppStateStatus,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as Notifications from 'expo-notifications';
 import { useNavigation, useIsFocused, useFocusEffect } from '@react-navigation/native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import {
@@ -57,6 +56,7 @@ import { staffDispatchService } from '../../services/staffDispatch.service';
 import { equipmentService, EquipmentDto } from '../../services/equipment.service';
 import { mobileIncidentHub, mobileTrackingHub, MobileHubEvents } from '../../services/signalr.service';
 import {
+  addNotificationResponseListener,
   ensureLocalNotificationsReady,
   presentLocalNotification,
 } from '../../services/localNotification.service';
@@ -80,6 +80,9 @@ export const StaffDashboardScreen: React.FC = () => {
   // Track already handled assignments in this session to prevent duplicate popups
   const handledAssignmentIdsRef = useRef<Set<string>>(new Set());
   const lastAlertedAssignmentIdRef = useRef<string | null>(null);
+  const isLoadingStaffRef = useRef(false);
+  const lastStaticFetchAtRef = useRef(0);
+  const lastUserPatchSigRef = useRef('');
 
   // State
   const { t, i18n } = useTranslation();
@@ -103,19 +106,25 @@ export const StaffDashboardScreen: React.FC = () => {
   const [isLanguageModalVisible, setIsLanguageModalVisible] = useState(false);
   const [isReportIncidentModalVisible, setIsReportIncidentModalVisible] = useState(false);
 
-  // Load Real Data from Backend
-  const loadStaffData = useCallback(async (force = false) => {
+  // Load Real Data from Backend (gộp request trùng + cache team/thiết bị 60s khi poll nền)
+  const loadStaffData = useCallback(async (force = false, includeStatic = false) => {
+    if (isLoadingStaffRef.current && !includeStatic) return;
+    isLoadingStaffRef.current = true;
     try {
+      const shouldLoadStatic = includeStatic || Date.now() - lastStaticFetchAtRef.current > 60_000;
       const [teamRes, assignRes, notifRes, eqRes] = await Promise.all([
-        staffDispatchService.getMyTeam(),
+        shouldLoadStatic ? staffDispatchService.getMyTeam() : Promise.resolve(null),
         staffDispatchService.getMyAssignments(force),
         staffDispatchService.getNotifications(false, 1, 15),
-        equipmentService.listEquipment().catch(() => [] as EquipmentDto[]),
+        shouldLoadStatic ? equipmentService.listEquipment().catch(() => null) : Promise.resolve(null),
       ]);
+      if (shouldLoadStatic) {
+        lastStaticFetchAtRef.current = Date.now();
+      }
 
       if (teamRes) {
         setMyTeam(teamRes);
-        updateUser({
+        const userPatch = {
           stationId: teamRes.stationId,
           stationName: teamRes.stationName,
           rescueUnitId: teamRes.myTeamRescueUnitId || undefined,
@@ -124,7 +133,12 @@ export const StaffDashboardScreen: React.FC = () => {
           crewRole: teamRes.myCrewRole || undefined,
           stationOperatorPhone: teamRes.stationOperator?.phoneNumber || undefined,
           stationOperatorName: teamRes.stationOperator?.fullName || undefined,
-        });
+        };
+        const patchSig = JSON.stringify(userPatch);
+        if (lastUserPatchSigRef.current !== patchSig) {
+          lastUserPatchSigRef.current = patchSig;
+          updateUser(userPatch);
+        }
       }
 
       if (assignRes) {
@@ -148,14 +162,16 @@ export const StaffDashboardScreen: React.FC = () => {
       }
     } catch (err: any) {
       console.warn('Load staff data error:', err?.message);
+    } finally {
+      isLoadingStaffRef.current = false;
     }
   }, [updateUser]);
 
   useEffect(() => {
     let mounted = true;
 
-    // 1. Initial fetch with force refresh
-    loadStaffData(true);
+    // 1. Initial fetch with force refresh (including team & equipment)
+    loadStaffData(true, true);
     refreshLocation();
 
     // 2. Connect SignalR hubs
@@ -179,20 +195,20 @@ export const StaffDashboardScreen: React.FC = () => {
       if (mounted) loadStaffData(true);
     });
     const unsubReconnect = mobileIncidentHub.onReconnected(() => {
-      if (mounted) loadStaffData(true);
+      if (mounted) loadStaffData(true, true);
     });
 
-    // 4. Background polling (every 4s) to ensure real-time dispatches never miss even if network flickers
+    // 4. Fallback polling (10s khi app đang foreground — SignalR đã đẩy tức thời khi có lệnh mới)
     const pollInterval = setInterval(() => {
-      if (mounted) {
+      if (mounted && AppState.currentState === 'active') {
         loadStaffData(true);
       }
-    }, 4000);
+    }, 10000);
 
     // 5. Refresh immediately when returning from background
     const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       if (nextState === 'active' && mounted) {
-        loadStaffData(true);
+        loadStaffData(true, true);
       }
     });
 
@@ -213,7 +229,7 @@ export const StaffDashboardScreen: React.FC = () => {
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await Promise.all([
-      loadStaffData(true),
+      loadStaffData(true, true),
       refreshLocation(true),
     ]);
     setRefreshing(false);
@@ -283,16 +299,12 @@ export const StaffDashboardScreen: React.FC = () => {
     if (Platform.OS === 'web') return;
     void ensureLocalNotificationsReady(!i18n.language?.startsWith('en'));
 
-    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const data = (response.notification.request.content.data || {}) as Record<string, string | undefined>;
+    return addNotificationResponseListener((data) => {
       if (data.staffAssignmentId) {
         navigation.navigate('StaffDashboardTab');
         setIsEmergencyAlertVisible(true);
       }
     });
-    return () => {
-      sub.remove();
-    };
   }, [i18n.language, navigation]);
 
   // Tự động bật màn hình báo động + đẩy thông báo lên thanh nofi khi có lệnh điều động mới chưa xử lý

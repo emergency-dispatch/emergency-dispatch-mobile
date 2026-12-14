@@ -10,7 +10,6 @@ import {
   Vibration,
   View,
 } from 'react-native';
-import * as Notifications from 'expo-notifications';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BellRing, X } from 'lucide-react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -19,6 +18,7 @@ import { Endpoints } from '../../api/endpoints';
 import { incidentService } from '../../services/incident.service';
 import { mobileIncidentHub, MobileHubEvents } from '../../services/signalr.service';
 import {
+  addNotificationResponseListener,
   ensureLocalNotificationsReady,
   presentLocalNotification,
 } from '../../services/localNotification.service';
@@ -66,8 +66,7 @@ export const CitizenNotificationListener: React.FC = () => {
 
     void ensureLocalNotificationsReady((i18n.language || 'vi').startsWith('vi'));
 
-    const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const data = (response.notification.request.content.data || {}) as Record<string, string | undefined>;
+    return addNotificationResponseListener((data) => {
       if (data.notificationId) {
         apiService.put(Endpoints.NOTIFICATIONS.READ(data.notificationId)).catch(() => {});
       }
@@ -86,10 +85,6 @@ export const CitizenNotificationListener: React.FC = () => {
         });
       }
     });
-
-    return () => {
-      responseSub.remove();
-    };
   }, [isCitizen, navigation]);
 
   useEffect(() => {
@@ -299,7 +294,7 @@ export const CitizenNotificationListener: React.FC = () => {
 
       const alertDedupId = isDuplicateConfirmed
         ? key
-        : `accepted-${targetIncidentId || parsedData.assignmentId || notif.id}`;
+        : `accepted-${parsedData.assignmentId || targetIncidentId || notif.id}`;
 
       const cleanRawMsg = String(notif.message || '').replace(/^\s*\[[^\]]+\]\s*/, '').trim();
       const plateMatch = cleanRawMsg.match(/(?:Vehicle|Xe)\s+(.+?)\s+(?:has accepted|đã nhận lệnh)/i);
@@ -355,7 +350,11 @@ export const CitizenNotificationListener: React.FC = () => {
     };
 
     void pollRecentNotifications();
-    const pollTimer = setInterval(pollRecentNotifications, 12000);
+    const pollTimer = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        void pollRecentNotifications();
+      }
+    }, 12000);
 
     mobileIncidentHub.start().catch(() => {});
     const unsubNotif = mobileIncidentHub.on(MobileHubEvents.ReceiveNotification, (notif: RawNotificationDto) => {
@@ -377,19 +376,24 @@ export const CitizenNotificationListener: React.FC = () => {
       const st = String(evt.status || evt.Status || '');
       if (st !== 'Accepted') return;
       const incId = evt.incidentId || evt.IncidentId;
-      const assignId = evt.assignmentId || evt.AssignmentId;
+      const assignId = evt.id || evt.Id || evt.assignmentId || evt.AssignmentId;
       const isOwn = await verifyOwnActiveIncident(incId);
       if (!isOwn) return;
       const isVi = (i18n.language || 'vi').startsWith('vi');
+      const plate = evt.plateNumber || evt.PlateNumber || evt.rescueUnitPlate || evt.RescueUnitPlate || null;
       await triggerAlert({
-        id: `accepted-${incId || assignId}`,
+        id: `accepted-${assignId || incId}`,
         kind: 'accepted',
         title: isVi ? 'Đội cứu hộ đã nhận lệnh!' : 'Rescue team accepted!',
         message: isVi
-          ? 'Đội trực chiến đã nhận lệnh điều phối và chuẩn bị xuất phát.'
-          : 'Rescue team has accepted and is preparing to head to your location.',
+          ? (plate
+              ? `Xe ${plate} đã nhận lệnh điều phối và chuẩn bị xuất phát.`
+              : 'Đội trực chiến đã nhận lệnh điều phối và chuẩn bị xuất phát.')
+          : (plate
+              ? `Vehicle ${plate} has accepted and is preparing to head to your location.`
+              : 'Rescue team has accepted and is preparing to head to your location.'),
         incidentId: incId || null,
-        plateNumber: evt.plateNumber || evt.PlateNumber || evt.rescueUnitPlate || evt.RescueUnitPlate || null,
+        plateNumber: plate,
         stationName: evt.stationName || evt.StationName || null,
       });
     });

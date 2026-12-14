@@ -18,6 +18,7 @@ interface SosPulseButtonProps {
   onPressStateChange?: (isPressing: boolean) => void;
   disabled?: boolean;
   cooldownSeconds?: number;
+  isActive?: boolean;
 }
 
 export const SosPulseButton: React.FC<SosPulseButtonProps> = ({
@@ -26,6 +27,7 @@ export const SosPulseButton: React.FC<SosPulseButtonProps> = ({
   onPressStateChange,
   disabled = false,
   cooldownSeconds = 0,
+  isActive = true,
 }) => {
   const { t, i18n } = useTranslation();
   const isEn = !i18n.language?.startsWith('vi');
@@ -54,8 +56,17 @@ export const SosPulseButton: React.FC<SosPulseButtonProps> = ({
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Start continuous ambient pulsing animation
+  const isCooldown = disabled || cooldownSeconds > 0;
+
+  // Start continuous ambient pulsing animation only when active & not in cooldown
   useEffect(() => {
+    if (!isActive || isCooldown) {
+      pulseAnim1.setValue(1);
+      pulseOpacity1.setValue(0.6);
+      pulseAnim2.setValue(1);
+      pulseOpacity2.setValue(0.4);
+      return;
+    }
     const pulse1 = Animated.loop(
       Animated.parallel([
         Animated.timing(pulseAnim1, {
@@ -98,9 +109,7 @@ export const SosPulseButton: React.FC<SosPulseButtonProps> = ({
       pulse1.stop();
       pulse2.stop();
     };
-  }, []);
-
-  const isCooldown = disabled || cooldownSeconds > 0;
+  }, [isActive, isCooldown]);
 
   const triggerSos = () => {
     if (isCooldown || hasTriggeredRef.current) return;
@@ -132,13 +141,13 @@ export const SosPulseButton: React.FC<SosPulseButtonProps> = ({
       useNativeDriver: false,
     }).start();
 
-    // Visual percentage counter
+    // Visual percentage counter (100ms ~ 10fps instead of 40ms to keep hold gesture fluid on mid-range Android)
     const startTime = Date.now();
     intervalRef.current = setInterval(() => {
       const elapsed = Date.now() - startTime;
       const currentPct = Math.min(Math.round((elapsed / holdDuration) * 100), 100);
       setProgressPercent(currentPct);
-    }, 40);
+    }, 100);
 
     // Success trigger timer fallback
     holdTimerRef.current = setTimeout(() => {

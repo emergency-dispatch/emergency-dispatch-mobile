@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   Keyboard,
   Alert,
   Linking,
+  AppState,
 } from 'react-native';
 import { ScreenContainer } from '../../components/layout/ScreenContainer';
 import { useTranslation } from 'react-i18next';
@@ -46,7 +47,7 @@ import { mobileTrackingHub, mobileIncidentHub, MobileHubEvents } from '../../ser
 import { staffDispatchService } from '../../services/staffDispatch.service';
 import { mediaService } from '../../services/media.service';
 import { storage } from '../../services/storage';
-import { useFocusEffect, useRoute, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useRoute, useNavigation, useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocationStore } from '../../store/useLocationStore';
 import { useAppStore } from '../../store/useAppStore';
@@ -54,11 +55,19 @@ import { useProfileStore } from '../../store/useProfileStore';
 import { IncidentResponseDto } from '../../types/incident';
 import { requireSosAuth } from '../../utils/sosAuth';
 import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
+import {
+  getActiveTrackingUnits,
+  pickHighlightTrackingUnit,
+  resolveAggregateDispatchStatus,
+} from '../../utils/citizenTracking';
 
 export const SafetyMapScreen: React.FC = () => {
   const { t, i18n } = useTranslation();
   const currentLang = i18n.language?.startsWith('vi') ? 'vi' : 'en';
   const navigation = useNavigation<any>();
+  const isFocused = useIsFocused();
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
   const mapRef = useRef<MapboxViewRef>(null);
   const route = useRoute<any>();
   const insets = useSafeAreaInsets();
@@ -137,6 +146,7 @@ export const SafetyMapScreen: React.FC = () => {
     etaMinutes: number;
     distanceKm?: number;
     isApproximate?: boolean;
+    activeUnitsCount?: number;
   } | null>(null);
   const [pendingIncident, setPendingIncident] = useState<{
     incidentId: string;
@@ -157,6 +167,14 @@ export const SafetyMapScreen: React.FC = () => {
   const pinRequestIdRef = useRef(0);
   const isMountedRef = useRef(true);
   const isTriggeringSosRef = useRef(false);
+  const lastStateSigRef = useRef({
+    trackedIds: '',
+    markers: '',
+    routes: '',
+    eta: '',
+    pending: '',
+    serviceArea: '',
+  });
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -190,7 +208,7 @@ export const SafetyMapScreen: React.FC = () => {
   }, [currentAddress]);
 
   // Load real user GPS & real incidents, rescue units, stations from backend
-  const loadMapData = async (isSilent = false, overrideTrackingId?: string | null) => {
+  const loadMapData = async (isSilent = false, overrideTrackingId?: string | null, forceCitizenMap = false) => {
     // Coalesce overlapping background polls (timer + focus + SignalR burst)
     if (isLoadingMapDataRef.current && isSilent) return;
     isLoadingMapDataRef.current = true;
@@ -317,36 +335,19 @@ export const SafetyMapScreen: React.FC = () => {
                 }
               }
 
-              // Sync local storage: remove items deleted on server
+              // Sync local storage: chỉ ghi lại khi có thay đổi để tránh I/O AsyncStorage mỗi chu kỳ poll
               const activeServerIds = new Set(res.items.map((i: any) => i.id));
               const updatedCache = localCachedIncidents.filter((c: any) => activeServerIds.has(c.id));
-              await storage.setItem('MY_REPORTED_INCIDENTS_CACHE', updatedCache);
+              if (updatedCache.length !== localCachedIncidents.length) {
+                await storage.setItem('MY_REPORTED_INCIDENTS_CACHE', updatedCache);
+              }
             }
           } catch {
             // ignore
           }
         } else {
-          // Guest mode: only load non-cancelled cached items
-          for (const cached of localCachedIncidents) {
-            if (!isCompletedOrCancelled(cached.id, cached.status)) {
-              incidentList.push({
-                id: cached.id,
-                code: cached.code,
-                title: cached.title,
-                description: cached.description,
-                locationAddress: cached.locationAddress,
-                latitude: cached.latitude,
-                longitude: cached.longitude,
-                severity: cached.severity,
-                status: cached.status,
-                eventType: cached.eventType,
-                reportedEventType: cached.reportedEventType,
-                aiClassification: cached.aiClassification,
-                mediaUrls: cached.mediaUrls,
-                mediaItems: cached.mediaItems,
-              });
-            }
-          }
+          // Chưa đăng nhập: không hiển thị báo cáo cũ lưu tạm trên thiết bị
+          incidentList = [];
         }
       }
 
@@ -383,6 +384,7 @@ export const SafetyMapScreen: React.FC = () => {
         etaMinutes: number;
         distanceKm?: number;
         isApproximate?: boolean;
+        activeUnitsCount?: number;
       } | null = null;
       let pendingIncidentInfo: {
         incidentId: string;
@@ -420,8 +422,10 @@ export const SafetyMapScreen: React.FC = () => {
             if (tracking.incidentCode && !inc.code) {
               inc.code = tracking.incidentCode;
             }
-            if (tracking.dispatchStatus) {
-              (inc as any)._dispatchStage = tracking.dispatchStatus;
+            const activeUnits = getActiveTrackingUnits(tracking);
+            const aggregateDispatchStatus = resolveAggregateDispatchStatus(tracking);
+            if (aggregateDispatchStatus) {
+              (inc as any)._dispatchStage = aggregateDispatchStatus;
             }
             if ((!inc.latitude || !inc.longitude) && tracking.incidentLat && tracking.incidentLng) {
               inc.latitude = tracking.incidentLat;
@@ -430,37 +434,6 @@ export const SafetyMapScreen: React.FC = () => {
             if (tracking.incidentTitle && !inc.title) {
               inc.title = tracking.incidentTitle;
             }
-
-            const rawUnits =
-              Array.isArray(tracking.units) && tracking.units.length > 0
-                ? tracking.units
-                : tracking.rescueUnitId || (tracking.vehicleLat && tracking.vehicleLng && tracking.plateNumber)
-                  ? [
-                      {
-                        assignmentId: `primary-${inc.id}`,
-                        rescueUnitId: tracking.rescueUnitId || `veh-${inc.id}`,
-                        plateNumber: tracking.plateNumber,
-                        unitTypeName: tracking.unitTypeName,
-                        stationName: tracking.stationName,
-                        stationPhoneNumber: tracking.stationPhoneNumber,
-                        vehicleLat: tracking.vehicleLat || 0,
-                        vehicleLng: tracking.vehicleLng || 0,
-                        routeTrajectory: tracking.routeTrajectory || [],
-                        isApproximateRoute: tracking.isApproximateRoute,
-                        distanceKm: tracking.distanceKm || 0,
-                        estimatedArrivalMinutes: tracking.estimatedArrivalMinutes || 5,
-                        dispatchStatus: tracking.dispatchStatus,
-                      },
-                    ]
-                  : [];
-
-            const activeUnits = rawUnits.filter(
-              (u) =>
-                u.dispatchStatus &&
-                u.dispatchStatus !== 'PendingDispatch' &&
-                u.dispatchStatus !== 'Cancelled' &&
-                u.dispatchStatus !== 'Completed'
-            );
 
             const isDispatched =
               inc.status === 'Dispatched' || inc.status === 'InProgress' || activeUnits.length > 0;
@@ -581,23 +554,24 @@ export const SafetyMapScreen: React.FC = () => {
                 }
               }
 
-              const primaryUnit = activeUnits[0];
+              const highlightUnit = pickHighlightTrackingUnit(activeUnits) || activeUnits[0];
               if (!latestEtaInfo || inc.id === activeTrackingTargetId) {
                 latestEtaInfo = {
                   incidentId: inc.id,
                   incidentCode: tracking.incidentCode || inc.code,
                   incidentTitle: inc.title || tracking.incidentTitle,
-                  rescueUnitId: primaryUnit.rescueUnitId || tracking.rescueUnitId,
-                  plateNumber: primaryUnit.plateNumber || tracking.plateNumber,
-                  unitTypeName: primaryUnit.unitTypeName || tracking.unitTypeName,
-                  stationName: primaryUnit.stationName || tracking.stationName,
-                  status: primaryUnit.dispatchStatus || tracking.dispatchStatus,
+                  rescueUnitId: highlightUnit.rescueUnitId || tracking.rescueUnitId,
+                  plateNumber: highlightUnit.plateNumber || tracking.plateNumber,
+                  unitTypeName: highlightUnit.unitTypeName || tracking.unitTypeName,
+                  stationName: highlightUnit.stationName || tracking.stationName,
+                  status: highlightUnit.dispatchStatus || aggregateDispatchStatus || tracking.dispatchStatus,
                   etaMinutes:
-                    primaryUnit.dispatchStatus === 'OnScene'
+                    highlightUnit.dispatchStatus === 'OnScene'
                       ? 0
-                      : primaryUnit.estimatedArrivalMinutes || tracking.estimatedArrivalMinutes || 5,
-                  distanceKm: primaryUnit.distanceKm ?? tracking.distanceKm,
-                  isApproximate: Boolean(primaryUnit.isApproximateRoute ?? tracking.isApproximateRoute),
+                      : highlightUnit.estimatedArrivalMinutes || tracking.estimatedArrivalMinutes || 5,
+                  distanceKm: highlightUnit.distanceKm ?? tracking.distanceKm,
+                  isApproximate: Boolean(highlightUnit.isApproximateRoute ?? tracking.isApproximateRoute),
+                  activeUnitsCount: activeUnits.length,
                 };
               }
             } else if (!pendingIncidentInfo && user?.role !== 'staff' && inc.status) {
@@ -704,16 +678,21 @@ export const SafetyMapScreen: React.FC = () => {
 
       const isCitizenRole = isAuthenticated && user?.role !== 'staff';
 
-      // 4. Load public rescue units, stations, service area, and public citizen incidents
+      // 4. Load stations (cached 5m), service area (cached 60s), citizen public incidents (cached 25s unless forced),
+      // và chỉ gọi /rescue-units cho Staff (Citizen nhận 403 từ BE, đã lấy xe từ getTracking)
       const [rescueUnitsRes, stationsRes, serviceAreaRes, citizenMapRes] = await Promise.allSettled([
-        incidentService.getRescueUnits(),
-        incidentService.getStations(),
-        incidentService.getServiceArea(),
-        isCitizenRole ? incidentService.getCitizenMapIncidents() : Promise.resolve([]),
+        isCitizenRole ? Promise.resolve([]) : incidentService.getRescueUnits(),
+        incidentService.getStations(!isSilent),
+        incidentService.getServiceArea(!isSilent),
+        isCitizenRole ? incidentService.getCitizenMapIncidents(1, 200, !isSilent || forceCitizenMap) : Promise.resolve([]),
       ]);
 
       if (serviceAreaRes.status === 'fulfilled' && serviceAreaRes.value) {
-        setServiceArea(serviceAreaRes.value);
+        const saSig = JSON.stringify(serviceAreaRes.value);
+        if (lastStateSigRef.current.serviceArea !== saSig) {
+          lastStateSigRef.current.serviceArea = saSig;
+          setServiceArea(serviceAreaRes.value);
+        }
       }
 
       const stationList = stationsRes.status === 'fulfilled' ? stationsRes.value || [] : [];
@@ -919,13 +898,39 @@ export const SafetyMapScreen: React.FC = () => {
         });
 
       hasActiveTrackingRef.current = Boolean(latestEtaInfo);
-      setTrackedIncidentIds(activeIncidents.map((x) => x.id));
-      setMarkers([...stationMarkers, ...unitMarkers, ...incidentMarkers, ...publicIncidentMarkers]);
-      setRoutePaths(calculatedRoutes);
-      setRouteCoordinates(calculatedRoutes[0]?.coordinates || []);
-      setIsApproximateRoute(Boolean(calculatedRoutes[0]?.isApproximate));
-      setActiveTrackingEta(latestEtaInfo);
-      setPendingIncident(pendingIncidentInfo);
+      const nextTrackedIds = activeIncidents.map((x) => x.id);
+      const trackedIdsSig = nextTrackedIds.join(',');
+      if (lastStateSigRef.current.trackedIds !== trackedIdsSig) {
+        lastStateSigRef.current.trackedIds = trackedIdsSig;
+        setTrackedIncidentIds(nextTrackedIds);
+      }
+
+      const nextMarkers = [...stationMarkers, ...unitMarkers, ...incidentMarkers, ...publicIncidentMarkers];
+      const markersSig = JSON.stringify(nextMarkers);
+      if (lastStateSigRef.current.markers !== markersSig) {
+        lastStateSigRef.current.markers = markersSig;
+        setMarkers(nextMarkers);
+      }
+
+      const routesSig = JSON.stringify(calculatedRoutes);
+      if (lastStateSigRef.current.routes !== routesSig) {
+        lastStateSigRef.current.routes = routesSig;
+        setRoutePaths(calculatedRoutes);
+        setRouteCoordinates(calculatedRoutes[0]?.coordinates || []);
+        setIsApproximateRoute(Boolean(calculatedRoutes[0]?.isApproximate));
+      }
+
+      const etaSig = JSON.stringify(latestEtaInfo);
+      if (lastStateSigRef.current.eta !== etaSig) {
+        lastStateSigRef.current.eta = etaSig;
+        setActiveTrackingEta(latestEtaInfo);
+      }
+
+      const pendingSig = JSON.stringify(pendingIncidentInfo);
+      if (lastStateSigRef.current.pending !== pendingSig) {
+        lastStateSigRef.current.pending = pendingSig;
+        setPendingIncident(pendingIncidentInfo);
+      }
 
       // Tự bay đến sự cố/xe mới 1 lần cho mỗi mã sự cố; không tự kéo lại khi đang zoom
       const primaryFocusId = activeTrackingTargetId || incidentMarkers[0]?.id || null;
@@ -959,30 +964,33 @@ export const SafetyMapScreen: React.FC = () => {
     }
   };
 
-  // Periodic background refresh (3s when tracking live incident, 8s otherwise) — không restart timer khi activeTrackingEta đổi
+  // Periodic refresh chỉ chạy khi tab Bản đồ đang mở và app ở foreground (4s lúc có xe cứu hộ, 10s lúc bình thường)
   useEffect(() => {
+    if (!isFocused) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const scheduleNext = () => {
       if (!alive) return;
-      const intervalMs = trackingIncidentId || hasActiveTrackingRef.current ? 3000 : 8000;
+      const intervalMs = trackingIncidentId || hasActiveTrackingRef.current ? 4000 : 10000;
       timer = setTimeout(async () => {
-        await loadMapData(true);
+        if (alive && isFocusedRef.current && AppState.currentState === 'active') {
+          await loadMapData(true);
+        }
         scheduleNext();
       }, intervalMs);
     };
-    loadMapData(false).then(scheduleNext);
+    loadMapData(lastStateSigRef.current.markers !== '').then(scheduleNext);
+    const appSub = AppState.addEventListener('change', (st) => {
+      if (st === 'active' && alive && isFocusedRef.current) {
+        loadMapData(true);
+      }
+    });
     return () => {
       alive = false;
       if (timer) clearTimeout(timer);
+      appSub.remove();
     };
-  }, [isAuthenticated, user?.role, trackingIncidentId, currentLang]);
-
-  useFocusEffect(
-    React.useCallback(() => {
-      loadMapData(true);
-    }, [isAuthenticated, user?.role, trackingIncidentId, currentLang])
-  );
+  }, [isFocused, isAuthenticated, user?.role, trackingIncidentId, currentLang]);
 
   // SignalR WebSocket real-time vehicle movement for ALL active/tracked citizen incidents
   const subIncidentIds = Array.from(
@@ -1068,11 +1076,8 @@ export const SafetyMapScreen: React.FC = () => {
       );
     });
 
-    const unsubAssign = mobileIncidentHub.on(MobileHubEvents.ReceiveAssignmentStatus, (evt: any) => {
-      const nextStatus = String(evt?.status || evt?.Status || '').toLowerCase();
-      if (nextStatus === 'completed' || nextStatus === 'cancelled') {
-        setActiveTrackingEta(null);
-      }
+    const unsubAssign = mobileIncidentHub.on(MobileHubEvents.ReceiveAssignmentStatus, () => {
+      // Không xóa sớm activeTrackingEta khi 1 đội hoàn tất/hủy — loadMapData sẽ chuyển mượt sang đội còn lại hoặc ẩn khi hết xe
       loadMapData(true);
     });
     const unsubIncStatus = mobileIncidentHub.on(MobileHubEvents.ReceiveIncidentStatus, (evt: any) => {
@@ -1122,7 +1127,9 @@ export const SafetyMapScreen: React.FC = () => {
       const rev = evt?.revision;
       if (rev && rev === lastCitizenMapRevisionRef.current) return;
       lastCitizenMapRevisionRef.current = rev || null;
-      loadMapData(true);
+      if (isFocusedRef.current) {
+        loadMapData(true, undefined, true);
+      }
     });
     const unsubSettingsChanged = mobileIncidentHub.on(MobileHubEvents.ReceiveSettingsChanged, (evt: any) => {
       const key = String(evt?.key ?? '').toLowerCase();
@@ -1564,12 +1571,14 @@ export const SafetyMapScreen: React.FC = () => {
       const rawPhone = (user?.phone || profile.phoneNumber || '').trim().replace(/[\s.-]/g, '');
       const validPhone = /^(0|\+84)[35789][0-9]{8}$/.test(rawPhone) ? rawPhone : undefined;
 
+      const resolvedAddr = await mapboxService.resolveReadableAddress(targetLat, targetLng, targetAddr);
+
       const created = await incidentService.createIncident({
         title: t('sos.emergency_sos_title', 'Báo động SOS Khẩn cấp'),
         description: (note.trim() || t('sos.default_description', 'Người dân chọn vị trí trên bản đồ báo SOS khẩn cấp.')).slice(0, 4000),
         latitude: targetLat,
         longitude: targetLng,
-        locationAddress: targetAddr,
+        locationAddress: resolvedAddr,
         reporterName: user?.name || profile.fullName || (currentLang === 'en' ? 'SOS Citizen' : 'Công dân SOS'),
         reporterPhone: validPhone,
         mediaUrls,
@@ -1598,6 +1607,23 @@ export const SafetyMapScreen: React.FC = () => {
       setIsSendingSos(false);
     }
   };
+
+  const mapStyleProp = useMemo(
+    () => (isFullscreenMap ? [styles.mapboxView, { borderRadius: 0 }] : styles.mapboxView),
+    [isFullscreenMap]
+  );
+
+  const handlePopupOpen = useCallback(
+    (markerId: string) => {
+      const m = markers.find((x) => x.id === markerId);
+      setSelectedSosId(m?.type === 'incident' ? markerId : null);
+    },
+    [markers]
+  );
+
+  const handlePopupClose = useCallback(() => {
+    setSelectedSosId(null);
+  }, []);
 
   const visibleRoutes = useMemo(
     () =>
@@ -1709,13 +1735,10 @@ export const SafetyMapScreen: React.FC = () => {
           language={currentLang}
           onMarkerPress={handleMarkerSelect}
           onMapPress={handleMapPress}
-          onPopupOpen={(markerId) => {
-            const m = markers.find((x) => x.id === markerId);
-            setSelectedSosId(m?.type === 'incident' ? markerId : null);
-          }}
-          onPopupClose={() => setSelectedSosId(null)}
+          onPopupOpen={handlePopupOpen}
+          onPopupClose={handlePopupClose}
           mapStyle={mapStyle}
-          style={[styles.mapboxView, isFullscreenMap && { borderRadius: 0 }]}
+          style={mapStyleProp}
         />
 
         {/* Floating KCN Service Area Badge (ẩn khi phóng to toàn màn hình) */}
@@ -1805,7 +1828,9 @@ export const SafetyMapScreen: React.FC = () => {
               style={styles.etaMainRow}
               activeOpacity={0.9}
               onPress={() => {
-                const v = markers.find((m) => m.type === 'rescue_unit');
+                const v =
+                  markers.find((m) => m.type === 'rescue_unit' && m.id === activeTrackingEta.rescueUnitId) ||
+                  markers.find((m) => m.type === 'rescue_unit');
                 if (v) {
                   mapRef.current?.flyTo(v.latitude, v.longitude, 16);
                   mapRef.current?.openMarkerPopup?.(v.id);
@@ -1824,7 +1849,13 @@ export const SafetyMapScreen: React.FC = () => {
                     {activeTrackingEta.plateNumber
                       ? (currentLang === 'en' ? `Unit ${activeTrackingEta.plateNumber}` : `Xe ${activeTrackingEta.plateNumber}`)
                       : (currentLang === 'en' ? 'Rescue Vehicle' : 'Xe Cứu Hộ')}
-                    {activeTrackingEta.unitTypeName ? ` • ${activeTrackingEta.unitTypeName}` : ''}
+                    {(activeTrackingEta.activeUnitsCount || 1) > 1
+                      ? (currentLang === 'en'
+                          ? ` (+${(activeTrackingEta.activeUnitsCount || 1) - 1} more)`
+                          : ` (+${(activeTrackingEta.activeUnitsCount || 1) - 1} xe)`)
+                      : activeTrackingEta.unitTypeName
+                        ? ` • ${activeTrackingEta.unitTypeName}`
+                        : ''}
                   </Text>
                   <Text style={styles.etaSub} numberOfLines={1}>
                     {activeTrackingEta.status === 'OnScene'

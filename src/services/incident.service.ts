@@ -101,12 +101,20 @@ const DEFAULT_SERVICE_AREA: ServiceAreaDto = {
 
 const isEnLang = () => getCurrentLanguage() === 'en';
 
-// Cache service area 60s để tránh gọi lặp khi vừa mở SOS vừa bấm gửi SOS
+// Cache service area 60s, trạm cứu hộ 5 phút và bản đồ công khai 25s (có forceRefresh khi SignalR báo đổi)
 const SERVICE_AREA_CACHE_TTL_MS = 60_000;
+const STATIONS_CACHE_TTL_MS = 5 * 60_000;
+const CITIZEN_MAP_CACHE_TTL_MS = 25_000;
 const DEFAULT_REPORT_COOLDOWN_MS = 3 * 60_000;
 let cachedServiceArea: ServiceAreaDto | null | undefined;
 let cachedServiceAreaAt = 0;
 let inFlightServiceArea: Promise<ServiceAreaDto | null> | null = null;
+let cachedStations: StationDto[] | null = null;
+let cachedStationsAt = 0;
+let inFlightStations: Promise<StationDto[]> | null = null;
+let cachedCitizenMapIncidents: CitizenMapIncidentDto[] | null = null;
+let cachedCitizenMapAt = 0;
+let inFlightCitizenMap: Promise<CitizenMapIncidentDto[]> | null = null;
 let cachedReportCooldownMs = DEFAULT_REPORT_COOLDOWN_MS;
 let cachedReportCooldownAt = 0;
 let inFlightReportCooldown: Promise<number> | null = null;
@@ -342,19 +350,35 @@ export const incidentService = {
   },
 
   /**
-   * GET /api/stations — Lấy danh sách toàn bộ trạm cứu hộ
+   * GET /api/stations — Lấy danh sách toàn bộ trạm cứu hộ (cache 5 phút + gộp request trùng)
    */
-  async getStations(): Promise<StationDto[]> {
-    try {
-      const response = await apiService.get<any>(
-        Endpoints.STATIONS.BASE
-      );
-      if (Array.isArray(response)) return response;
-      if (response && Array.isArray(response.data)) return response.data;
-      return [];
-    } catch {
-      return [];
+  async getStations(forceRefresh = false): Promise<StationDto[]> {
+    if (!forceRefresh && cachedStations && Date.now() - cachedStationsAt < STATIONS_CACHE_TTL_MS) {
+      return cachedStations;
     }
+    if (!forceRefresh && inFlightStations) {
+      return inFlightStations;
+    }
+    inFlightStations = (async () => {
+      try {
+        const response = await apiService.get<any>(Endpoints.STATIONS.BASE);
+        const list = Array.isArray(response)
+          ? response
+          : response && Array.isArray(response.data)
+            ? response.data
+            : [];
+        if (list.length > 0) {
+          cachedStations = list;
+          cachedStationsAt = Date.now();
+        }
+        return list;
+      } catch {
+        return cachedStations || [];
+      } finally {
+        inFlightStations = null;
+      }
+    })();
+    return inFlightStations;
   },
 
   /**
@@ -487,16 +511,34 @@ export const incidentService = {
     }
   },
 
-  async getCitizenMapIncidents(pageIndex = 1, pageSize = 200): Promise<CitizenMapIncidentDto[]> {
-    try {
-      const response = await apiService.get<BackendApiResponse<PaginatedResultDto<CitizenMapIncidentDto>>>(
-        Endpoints.CITIZEN_MAP.INCIDENTS,
-        { params: { pageIndex, pageSize } }
-      );
-      return response.success && response.data?.items ? response.data.items : [];
-    } catch {
-      return [];
+  async getCitizenMapIncidents(pageIndex = 1, pageSize = 200, forceRefresh = false): Promise<CitizenMapIncidentDto[]> {
+    const isDefaultPage = pageIndex === 1 && pageSize === 200;
+    if (isDefaultPage && !forceRefresh && cachedCitizenMapIncidents && Date.now() - cachedCitizenMapAt < CITIZEN_MAP_CACHE_TTL_MS) {
+      return cachedCitizenMapIncidents;
     }
+    if (isDefaultPage && !forceRefresh && inFlightCitizenMap) {
+      return inFlightCitizenMap;
+    }
+    const fetchJob = (async () => {
+      try {
+        const response = await apiService.get<BackendApiResponse<PaginatedResultDto<CitizenMapIncidentDto>>>(
+          Endpoints.CITIZEN_MAP.INCIDENTS,
+          { params: { pageIndex, pageSize } }
+        );
+        const items = response.success && response.data?.items ? response.data.items : [];
+        if (isDefaultPage && response.success) {
+          cachedCitizenMapIncidents = items;
+          cachedCitizenMapAt = Date.now();
+        }
+        return items;
+      } catch {
+        return isDefaultPage && cachedCitizenMapIncidents ? cachedCitizenMapIncidents : [];
+      } finally {
+        if (isDefaultPage) inFlightCitizenMap = null;
+      }
+    })();
+    if (isDefaultPage) inFlightCitizenMap = fetchJob;
+    return fetchJob;
   },
 
   async getCitizenMapIncidentByAlert(publicAlertId: string): Promise<CitizenMapIncidentDto | null> {

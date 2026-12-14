@@ -10,7 +10,7 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useIsFocused } from '@react-navigation/native';
 import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import {
   MapPin,
@@ -32,6 +32,7 @@ import {
 import { MainTabParamList } from '../../navigation/types';
 import { useResponsive } from '../../utils/responsive';
 import { incidentService } from '../../services/incident.service';
+import { mapboxService } from '../../services/mapbox.service';
 import { mediaService } from '../../services/media.service';
 import { IncidentResponseDto } from '../../types/incident';
 import { useProfileStore } from '../../store/useProfileStore';
@@ -45,6 +46,7 @@ type HomeScreenNavigationProp = BottomTabNavigationProp<MainTabParamList, 'HomeT
 
 export const HomeScreen: React.FC = () => {
   const navigation = useNavigation<HomeScreenNavigationProp>();
+  const isFocused = useIsFocused();
   const { t, i18n } = useTranslation();
   const currentLang = i18n.language?.startsWith('vi') ? 'vi' : 'en';
   const { isSmallDevice, isShortScreen, moderateScale, fontScale } = useResponsive();
@@ -110,9 +112,13 @@ export const HomeScreen: React.FC = () => {
     longitude?: number;
   }>({ visible: false });
 
-  // Green GPS accuracy pulsing dot animation
+  // Green GPS accuracy pulsing dot animation (chỉ chạy khi đang đứng ở tab Home để tránh tốn GPU/UI thread trên tab Bản đồ)
   const gpsPulseAnim = useRef(new Animated.Value(1)).current;
   useEffect(() => {
+    if (!isFocused || isCustomLocation) {
+      gpsPulseAnim.setValue(1);
+      return;
+    }
     const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(gpsPulseAnim, {
@@ -131,7 +137,7 @@ export const HomeScreen: React.FC = () => {
     );
     pulse.start();
     return () => pulse.stop();
-  }, []);
+  }, [isFocused, isCustomLocation]);
 
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const lastReportedAtRef = useRef<number | null>(null);
@@ -418,12 +424,18 @@ export const HomeScreen: React.FC = () => {
       const rawPhone = (user?.phone || profile.phoneNumber || '').trim().replace(/[\s.-]/g, '');
       const validPhone = /^(0|\+84)[35789][0-9]{8}$/.test(rawPhone) ? rawPhone : undefined;
 
+      const resolvedAddress = await mapboxService.resolveReadableAddress(
+        loc.latitude,
+        loc.longitude,
+        loc.address
+      );
+
       const created = await incidentService.createIncident({
         title: t('sos.emergency_sos_title', 'Báo động SOS Khẩn cấp'),
         description: (note.trim() || t('sos.default_description', 'Người dân đè nút SOS 2s kích hoạt báo động khẩn cấp.')).slice(0, 4000),
         latitude: loc.latitude,
         longitude: loc.longitude,
-        locationAddress: loc.address,
+        locationAddress: resolvedAddress,
         reporterName: user?.name || profile.fullName || (currentLang === 'en' ? 'SOS Citizen' : 'Công dân SOS'),
         reporterPhone: validPhone,
         mediaUrls,
@@ -582,6 +594,7 @@ export const HomeScreen: React.FC = () => {
             onPressStateChange={setIsSosPressing}
             disabled={cooldownSeconds > 0 || isCheckingSos || isSendingSos}
             cooldownSeconds={cooldownSeconds}
+            isActive={isFocused}
           />
 
           {/* Reference Layout Prompt */}

@@ -5,6 +5,7 @@ import { UserDto } from '../types/auth';
 import { storage } from '../services/storage';
 import { AppConfig } from '../constants/config';
 import { authService } from '../services/auth.service';
+import { setInMemoryAuthToken } from '../api/client';
 import { mobileIncidentHub, mobileTrackingHub } from '../services/signalr.service';
 
 export const mapBackendUser = (dto: UserDto): User => {
@@ -64,10 +65,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const rememberFlag = await storage.getItem<string>(AppConfig.STORAGE_KEYS.REMEMBER_ME);
       if (rememberFlag === '0') {
+        setInMemoryAuthToken(null);
         await Promise.all([
           storage.removeItem(AppConfig.STORAGE_KEYS.AUTH_TOKEN),
           storage.removeItem(AppConfig.STORAGE_KEYS.REFRESH_TOKEN),
           storage.removeItem(AppConfig.STORAGE_KEYS.USER_INFO),
+          storage.removeItem('MY_REPORTED_INCIDENTS_CACHE'),
+          storage.removeItem('MY_REPORTED_INCIDENT_IDS'),
+          storage.removeItem('CANCELLED_INCIDENT_IDS'),
         ]);
         set({ isLoadingAuth: false });
         return;
@@ -80,6 +85,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ]);
 
       if (token && user) {
+        setInMemoryAuthToken(token);
         set({
           token,
           refreshToken,
@@ -89,6 +95,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
         return;
       }
+
+      // Chưa đăng nhập: dọn sạch cache báo cáo của phiên cũ để khách không thấy nhầm báo cáo cũ
+      setInMemoryAuthToken(null);
+      await Promise.all([
+        storage.removeItem('MY_REPORTED_INCIDENTS_CACHE'),
+        storage.removeItem('MY_REPORTED_INCIDENT_IDS'),
+        storage.removeItem('CANCELLED_INCIDENT_IDS'),
+      ]);
     } catch {
       // Ignore token read error on bootstrap
     }
@@ -97,10 +111,14 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setAuth: async (user, token, refreshToken, rememberMe = true) => {
     const prev = get();
+    const switchedAccount = Boolean(prev.user?.id && prev.user.id !== user.id);
     if (prev.token !== token || prev.user?.id !== user.id) {
       mobileIncidentHub.stop();
       mobileTrackingHub.stop();
     }
+    // Cập nhật token trong RAM & Zustand trước để UI + API dùng ngay không chờ ghi đĩa AsyncStorage
+    setInMemoryAuthToken(token);
+    set({ user, token, refreshToken: refreshToken || null, isAuthenticated: true });
     try {
       await Promise.all([
         storage.setItem(AppConfig.STORAGE_KEYS.REMEMBER_ME, rememberMe ? '1' : '0'),
@@ -110,11 +128,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           ? storage.setItem(AppConfig.STORAGE_KEYS.REFRESH_TOKEN, refreshToken)
           : storage.removeItem(AppConfig.STORAGE_KEYS.REFRESH_TOKEN),
         !rememberMe ? storage.removeItem(AppConfig.STORAGE_KEYS.REMEMBERED_ACCOUNT) : Promise.resolve(),
+        switchedAccount ? storage.removeItem('MY_REPORTED_INCIDENTS_CACHE') : Promise.resolve(),
+        switchedAccount ? storage.removeItem('MY_REPORTED_INCIDENT_IDS') : Promise.resolve(),
+        switchedAccount ? storage.removeItem('CANCELLED_INCIDENT_IDS') : Promise.resolve(),
       ]);
     } catch {
       // Ignore storage persistence failure
     }
-    set({ user, token, refreshToken: refreshToken || null, isAuthenticated: true });
   },
 
   updateUser: (patch) => {
@@ -155,6 +175,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const currentUser = get().user;
     mobileIncidentHub.stop();
     mobileTrackingHub.stop();
+    setInMemoryAuthToken(null);
     set({ user: null, token: null, refreshToken: null, isAuthenticated: false });
     try {
       await Promise.all([
@@ -163,6 +184,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         storage.removeItem(AppConfig.STORAGE_KEYS.USER_INFO),
         storage.removeItem('@emergency_user_profile'),
         storage.removeItem('MY_REPORTED_INCIDENTS_CACHE'),
+        storage.removeItem('MY_REPORTED_INCIDENT_IDS'),
+        storage.removeItem('CANCELLED_INCIDENT_IDS'),
         storage.removeItem('LAST_SOS_REPORTED_AT'),
         currentUser?.id ? storage.removeItem(`LAST_SOS_REPORTED_AT_${currentUser.id}`) : Promise.resolve(),
         currentRefresh ? authService.logout(currentRefresh) : Promise.resolve(),

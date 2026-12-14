@@ -66,7 +66,7 @@ const EMPTY_MARKERS: MapMarkerItem[] = [];
 const EMPTY_COORDINATES: RouteCoordinate[] = [];
 const EMPTY_ROUTES: RoutePathItem[] = [];
 
-export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
+const MapboxViewInner = forwardRef<MapboxViewRef, MapboxViewProps>(
   (
     {
       userLatitude = 10.776889,
@@ -116,6 +116,9 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
       isApproximateRoute,
       fitBounds,
     };
+
+    const callbacksRef = useRef({ onMarkerPress, onMapPress, onPopupOpen, onPopupClose });
+    callbacksRef.current = { onMarkerPress, onMapPress, onPopupOpen, onPopupClose };
 
     // Deduplicate WebView bridge injections so unchanged 3s-8s polls do zero DOM/bridge work
     const lastSentRef = useRef({
@@ -344,19 +347,19 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
             );
           });
         } else if (payload.type === 'MARKER_CLICK') {
-          const found = markers.find((m) => m.id === payload.markerId);
-          if (found && onMarkerPress) {
-            onMarkerPress(found);
+          const found = latestStateRef.current.markers.find((m) => m.id === payload.markerId);
+          if (found && callbacksRef.current.onMarkerPress) {
+            callbacksRef.current.onMarkerPress(found);
           }
-        } else if (payload.type === 'MAP_CLICK' && onMapPress) {
-          onMapPress({
+        } else if (payload.type === 'MAP_CLICK' && callbacksRef.current.onMapPress) {
+          callbacksRef.current.onMapPress({
             latitude: payload.latitude,
             longitude: payload.longitude,
           });
-        } else if (payload.type === 'POPUP_OPEN' && onPopupOpen && payload.markerId) {
-          onPopupOpen(payload.markerId);
-        } else if (payload.type === 'POPUP_CLOSE' && onPopupClose) {
-          onPopupClose();
+        } else if (payload.type === 'POPUP_OPEN' && callbacksRef.current.onPopupOpen && payload.markerId) {
+          callbacksRef.current.onPopupOpen(payload.markerId);
+        } else if (payload.type === 'POPUP_CLOSE' && callbacksRef.current.onPopupClose) {
+          callbacksRef.current.onPopupClose();
         }
       } catch {
         // ignore
@@ -422,13 +425,12 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
     .marker-fire { background: #D97706; }
     .marker-ambulance { background: #0284C7; }
 
-    /* Standard Station Pin */
+    /* Standard Station Pin (avoid CSS filter:drop-shadow on Android WebView for smoother panning) */
     .station-marker-wrap {
       display: flex;
       flex-direction: column;
       align-items: center;
       cursor: pointer;
-      filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.4));
     }
     .station-marker-box {
       width: 32px;
@@ -436,6 +438,7 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
       border-radius: 9px;
       background: #1E293B;
       border: 2px solid #FFFFFF;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.4);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -608,8 +611,7 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
       flex-direction: column;
       align-items: center;
       position: relative;
-      filter: drop-shadow(0 4px 12px rgba(220, 38, 38, 0.6));
-      animation: bouncePin 0.4s ease-out;
+      animation: bouncePin 0.35s ease-out;
     }
     .picked-marker-box {
       width: 38px;
@@ -658,6 +660,7 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
     var map = L.map('map', {
       center: [${initialCenterRef.current.lat}, ${initialCenterRef.current.lng}],
       zoom: 15,
+      preferCanvas: true,
       zoomControl: false,
       attributionControl: false,
       dragging: ${interactive ? 'true' : 'false'},
@@ -700,14 +703,20 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
       var mbLayer = L.tileLayer(urls.mapbox, {
         maxZoom: 20,
         tileSize: 256,
+        updateWhenIdle: true,
+        keepBuffer: 2,
         attribution: '&copy; Mapbox &copy; OpenStreetMap'
       });
       var fbLayer = L.tileLayer(urls.fallback, {
         maxZoom: 20,
+        updateWhenIdle: true,
+        keepBuffer: 2,
         attribution: '&copy; OpenStreetMap'
       });
       var osmFallbackLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
+        updateWhenIdle: true,
+        keepBuffer: 2,
         attribution: '&copy; OpenStreetMap'
       });
       var switched = false;
@@ -1378,6 +1387,7 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
           onMessage={handleMessage}
           javaScriptEnabled={true}
           domStorageEnabled={true}
+          cacheEnabled={true}
           originWhitelist={['*']}
           mixedContentMode="always"
           androidHardwareAccelerationDisabled={false}
@@ -1399,6 +1409,22 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
     );
   }
 );
+
+export const MapboxView = React.memo(MapboxViewInner, (prev, next) => (
+  prev.userLatitude === next.userLatitude &&
+  prev.userLongitude === next.userLongitude &&
+  prev.markers === next.markers &&
+  prev.routeCoordinates === next.routeCoordinates &&
+  prev.routes === next.routes &&
+  prev.isApproximateRoute === next.isApproximateRoute &&
+  prev.serviceArea === next.serviceArea &&
+  prev.pickedLocation === next.pickedLocation &&
+  prev.fitBounds === next.fitBounds &&
+  prev.interactive === next.interactive &&
+  prev.mapStyle === next.mapStyle &&
+  prev.language === next.language &&
+  prev.style === next.style
+));
 
 const styles = StyleSheet.create({
   container: {

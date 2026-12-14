@@ -88,7 +88,11 @@ apiClient.interceptors.response.use(
     } else if (error.code === 'ECONNABORTED') {
       error.message = 'Kết nối máy chủ quá thời gian phản hồi. Vui lòng thử lại.';
     } else if (!error.response || error.message === 'Network Error') {
-      error.message = `Không thể kết nối đến máy chủ (${AppConfig.API_BASE_URL}). Vui lòng kiểm tra kết nối mạng.`;
+      const rawReason =
+        typeof error.message === 'string' && error.message && error.message !== 'Network Error'
+          ? ` [${error.message}]`
+          : '';
+      error.message = `Không thể kết nối đến máy chủ (${AppConfig.API_BASE_URL}). Vui lòng kiểm tra kết nối mạng.${rawReason}`;
     } else if (error.response?.data) {
       const data = error.response.data;
       if (typeof data === 'string' && data.trim()) {

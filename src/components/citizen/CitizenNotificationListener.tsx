@@ -81,6 +81,7 @@ export const CitizenNotificationListener: React.FC = () => {
           params: {
             trackingIncidentId: data.trackingIncidentId,
             fromHistory: true,
+            asDuplicateReporter: data.asDuplicateReporter === 'true',
           },
         });
       }
@@ -156,6 +157,7 @@ export const CitizenNotificationListener: React.FC = () => {
       setActiveAlert(payload);
       void presentLocalNotification(payload.title, payload.message, {
         trackingIncidentId: payload.incidentId || undefined,
+        asDuplicateReporter: payload.kind === 'duplicate_confirmed' ? 'true' : undefined,
       });
     };
 
@@ -481,11 +483,13 @@ export const CitizenNotificationListener: React.FC = () => {
       <CitizenRescueAlertModal
         alert={activeAlert}
         onTrack={(incidentId) => {
+          const isDup = activeAlert?.kind === 'duplicate_confirmed';
           navigation.navigate('Main', {
             screen: 'SafetyMapTab',
             params: {
               trackingIncidentId: incidentId,
               fromHistory: true,
+              asDuplicateReporter: isDup,
             },
           });
         }}

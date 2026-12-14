@@ -37,17 +37,14 @@ import { useTranslation } from 'react-i18next';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { mobileIncidentHub, MobileHubEvents } from '../../services/signalr.service';
 import { SupplementModal, CitizenTrackingModal } from '../../components/citizen';
-import { summarizeDispatchedUnits } from '../../utils/citizenTracking';
-
-const isDuplicateCancellation = (reason?: string | number | null) => {
-  const r = String(reason ?? '').toLowerCase();
-  return r.includes('duplicate') || r.includes('trùng') || r === '1';
-};
+import {
+  isConfirmedDuplicateIncident,
+  isDuplicateCancellationReason,
+  summarizeDispatchedUnits,
+} from '../../utils/citizenTracking';
 
 const isConfirmedDuplicateReport = (item: IncidentResponseDto) =>
-  (item.status === IncidentStatus.Cancelled || (item.status as any) === 'Cancelled') &&
-  isDuplicateCancellation(item.cancellationReason) &&
-  Boolean(item.linkedToIncidentId);
+  isConfirmedDuplicateIncident(item.status, item.cancellationReason, item.linkedToIncidentId);
 
 const formatReportDate = (iso: string) => {
   try {
@@ -368,7 +365,7 @@ export const MyReportsScreen: React.FC = () => {
                 !i.linkedToIncidentId &&
                 (i.status === IncidentStatus.Linked ||
                   (i.status as any) === 'Linked' ||
-                  (i.status === IncidentStatus.Cancelled && isDuplicateCancellation(i.cancellationReason)))
+                  (i.status === IncidentStatus.Cancelled && isDuplicateCancellationReason(i.cancellationReason)))
             );
             if (needDetail.length > 0) {
               const detailRes = await Promise.allSettled(
@@ -425,8 +422,13 @@ export const MyReportsScreen: React.FC = () => {
     fetchIncidents();
   }, [fetchIncidents]);
 
+  // Chỉ subscribe sự cố gốc sau khi đã được Operator xác nhận trùng (tránh 403 HubException khi mới Linked)
   const watchIdsKey = Array.from(
-    new Set(incidents.flatMap((i) => [i.id, i.linkedToIncidentId].filter(Boolean) as string[]))
+    new Set(
+      incidents.flatMap((i) =>
+        [i.id, isConfirmedDuplicateReport(i) ? i.linkedToIncidentId : null].filter(Boolean) as string[]
+      )
+    )
   )
     .sort()
     .join(',');
@@ -460,7 +462,15 @@ export const MyReportsScreen: React.FC = () => {
       const u3 = mobileIncidentHub.on(MobileHubEvents.ReceiveAssignmentStatus, syncNow);
       const u4 = mobileIncidentHub.on(MobileHubEvents.ReceiveNotification, (notif: any) => {
         const targetId = String(notif?.incidentId || notif?.IncidentId || '').toLowerCase();
-        if (!targetId || watchSet.has(targetId)) {
+        let reportId = '';
+        if (notif?.dataJson) {
+          try {
+            reportId = String(JSON.parse(notif.dataJson)?.reportId || '').toLowerCase();
+          } catch {
+            // ignore
+          }
+        }
+        if (!targetId || watchSet.has(targetId) || (reportId && watchSet.has(reportId))) {
           syncNow();
         }
       });

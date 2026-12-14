@@ -128,3 +128,21 @@ export function summarizeDispatchedUnits(units?: MyReportUnitDto[] | null): Disp
   }
   return { total: list.length, completedCount, activeCount, onSceneCount };
 }
+
+export function isDuplicateCancellationReason(reason?: string | number | null): boolean {
+  const r = String(reason ?? '').toLowerCase();
+  return r.includes('duplicate') || r.includes('trùng') || r === '1';
+}
+
+/** Chỉ sau khi Operator xác nhận trùng (Cancelled + Duplicate + có sự cố gốc) thì BE mới mở quyền xem/theo dõi sự cố gốc. */
+export function isConfirmedDuplicateIncident(
+  status?: string | number | null,
+  cancellationReason?: string | number | null,
+  linkedToIncidentId?: string | null
+): boolean {
+  return (
+    (status === 'Cancelled' || status === 7) &&
+    isDuplicateCancellationReason(cancellationReason) &&
+    Boolean(linkedToIncidentId)
+  );
+}

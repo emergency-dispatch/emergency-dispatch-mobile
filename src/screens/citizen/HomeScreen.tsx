@@ -676,7 +676,7 @@ export const HomeScreen: React.FC = () => {
           const incId = activeIncident?.id;
           setActiveIncident(null);
           if (incId) {
-            (navigation as any).navigate('SafetyMapTab', { trackingIncidentId: incId });
+            (navigation as any).navigate('SafetyMapTab', { trackingIncidentId: incId, asDuplicateReporter: false });
           }
         }}
         onCancelIncident={handleCancelIncident}

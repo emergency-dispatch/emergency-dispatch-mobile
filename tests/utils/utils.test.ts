@@ -5,6 +5,7 @@ import { getIncidentCategoryKey, resolveIncidentCategory, resolveVehicleMeta } f
 import { applyTranscriptToNote } from '@/hooks/useMobileAudioRecorder';
 import {
   getActiveTrackingUnits,
+  isConfirmedDuplicateIncident,
   isTrackingIncidentClosed,
   pickHighlightTrackingUnit,
   resolveAggregateDispatchStatus,
@@ -167,5 +168,14 @@ describe('Mobile pure utils, fleet meta, DOB validation & audio transcript merge
         { plateNumber: '51B-222.22', unitType: 'Ambulance', status: 'OnScene' },
       ])
     ).toEqual({ total: 2, completedCount: 1, activeCount: 1, onSceneCount: 1 });
+  });
+
+  it('recognizes confirmed duplicate incidents only after Operator confirmation (Cancelled + Duplicate)', () => {
+    expect(isConfirmedDuplicateIncident('Cancelled', 'Duplicate', 'parent-1')).toBe(true);
+    expect(isConfirmedDuplicateIncident('Cancelled', 1, 'parent-1')).toBe(true);
+    expect(isConfirmedDuplicateIncident('Cancelled', 'Trùng với sự cố khác', 'parent-1')).toBe(true);
+    expect(isConfirmedDuplicateIncident('Linked', null, 'parent-1')).toBe(false);
+    expect(isConfirmedDuplicateIncident('Cancelled', 'FalseAlarm', 'parent-1')).toBe(false);
+    expect(isConfirmedDuplicateIncident('Cancelled', 'Duplicate', null)).toBe(false);
   });
 });

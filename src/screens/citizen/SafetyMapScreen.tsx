@@ -57,6 +57,7 @@ import { requireSosAuth } from '../../utils/sosAuth';
 import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 import {
   getActiveTrackingUnits,
+  isConfirmedDuplicateIncident,
   pickHighlightTrackingUnit,
   resolveAggregateDispatchStatus,
 } from '../../utils/citizenTracking';
@@ -147,12 +148,14 @@ export const SafetyMapScreen: React.FC = () => {
     distanceKm?: number;
     isApproximate?: boolean;
     activeUnitsCount?: number;
+    isDuplicateView?: boolean;
   } | null>(null);
   const [pendingIncident, setPendingIncident] = useState<{
     incidentId: string;
     incidentCode?: string;
     title?: string;
     status: string;
+    isDuplicateView?: boolean;
   } | null>(null);
   const [supplementIncidentId, setSupplementIncidentId] = useState<string | null>(null);
 
@@ -237,9 +240,10 @@ export const SafetyMapScreen: React.FC = () => {
         aiClassification?: { eventType?: string | null; incidentType?: string | null } | null;
         mediaUrls?: string[];
         mediaItems?: Array<{ mediaUrl: string; mediaType?: string }>;
+        isDuplicateView?: boolean;
       }> = [];
 
-      // Helper: check completed or cancelled status
+      // Helper: check completed or cancelled status (không loại Linked: báo cáo tự gom chưa xác nhận vẫn là báo cáo đang chờ của chính người dân)
       const cancelledIds = (await storage.getItem<string[]>('CANCELLED_INCIDENT_IDS')) || [];
       const isCompletedOrCancelled = (id?: string, s?: any) => {
         if (id && cancelledIds.includes(id)) return true;
@@ -253,10 +257,8 @@ export const SafetyMapScreen: React.FC = () => {
           str.includes('declin') ||
           str.includes('revok') ||
           str.includes('hủy') ||
-          str.includes('link') ||
           str === '6' || // IncidentStatus.Completed
-          str === '7' || // IncidentStatus.Cancelled
-          str === '9'    // IncidentStatus.Linked
+          str === '7'    // IncidentStatus.Cancelled
         );
       };
 
@@ -313,15 +315,17 @@ export const SafetyMapScreen: React.FC = () => {
                 };
               });
 
-              // Thêm cả sự cố gốc của các báo cáo đã gom/xác nhận trùng nếu còn hoạt động (hỗ trợ xem 2+ SOS cùng lúc)
+              // Chỉ thêm sự cố gốc sau khi Operator đã xác nhận trùng (Cancelled + Duplicate) để khớp quyền BE, tránh 403 khi mới tự gom (Linked)
               const existingIds = new Set(incidentList.map((x) => x.id));
               for (const i of res.items as any[]) {
                 const parentId = i.linkedToIncidentId;
                 const parentClosed = isCompletedOrCancelled(parentId, i.linkedToIncidentStatus);
-                const isDupLink =
-                  i.status === 'Linked' ||
-                  (i.status === 'Cancelled' && /trùng|duplicate/i.test(i.cancellationReason || ''));
-                if (parentId && isDupLink && !parentClosed && !existingIds.has(parentId)) {
+                if (
+                  parentId &&
+                  isConfirmedDuplicateIncident(i.status, i.cancellationReason, parentId) &&
+                  !parentClosed &&
+                  !existingIds.has(parentId)
+                ) {
                   existingIds.add(parentId);
                   incidentList.push({
                     id: parentId,
@@ -330,7 +334,7 @@ export const SafetyMapScreen: React.FC = () => {
                     locationAddress: i.linkedToIncidentAddress || i.locationAddress,
                     status: i.linkedToIncidentStatus || 'Verified',
                     reportedEventType: i.reportedEventType,
-                    mediaUrls: i.mediaUrls,
+                    isDuplicateView: true,
                   });
                 }
               }
@@ -356,14 +360,20 @@ export const SafetyMapScreen: React.FC = () => {
       // If a specific incident was requested from MyReports, prioritize it first (nếu vẫn còn active)
       if (activeTrackingTargetId) {
         if (isCompletedOrCancelled(activeTrackingTargetId)) {
-          navigation.setParams({ trackingIncidentId: undefined });
+          navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
         } else {
           const matchIdx = activeIncidents.findIndex((i) => i.id === activeTrackingTargetId);
           if (matchIdx > 0) {
             const [targeted] = activeIncidents.splice(matchIdx, 1);
+            if (isViewingDuplicateHistory) targeted.isDuplicateView = true;
             activeIncidents.unshift(targeted);
+          } else if (matchIdx === 0 && isViewingDuplicateHistory) {
+            activeIncidents[0].isDuplicateView = true;
           } else if (matchIdx === -1) {
-            activeIncidents.unshift({ id: activeTrackingTargetId } as any);
+            activeIncidents.unshift({
+              id: activeTrackingTargetId,
+              isDuplicateView: isViewingDuplicateHistory,
+            } as any);
           }
         }
       }
@@ -385,21 +395,25 @@ export const SafetyMapScreen: React.FC = () => {
         distanceKm?: number;
         isApproximate?: boolean;
         activeUnitsCount?: number;
+        isDuplicateView?: boolean;
       } | null = null;
       let pendingIncidentInfo: {
         incidentId: string;
         incidentCode?: string;
         title?: string;
         status: string;
+        isDuplicateView?: boolean;
       } | null = null;
 
       const trackingTargets = activeIncidents.slice(0, 6);
       const trackingResults = await Promise.all(
         trackingTargets.map((inc) =>
-          incidentService
-            .getTracking(inc.id)
-            .then((data) => ({ ok: true as const, data }))
-            .catch(() => ({ ok: false as const, data: null }))
+          inc.status === 'Linked'
+            ? Promise.resolve({ ok: false as const, data: null, status: 0 })
+            : incidentService
+                .getTracking(inc.id)
+                .then((data) => ({ ok: true as const, data, status: 200 }))
+                .catch((err: any) => ({ ok: false as const, data: null, status: err?.response?.status ?? 0 }))
         )
       );
 
@@ -572,6 +586,7 @@ export const SafetyMapScreen: React.FC = () => {
                   distanceKm: highlightUnit.distanceKm ?? tracking.distanceKm,
                   isApproximate: Boolean(highlightUnit.isApproximateRoute ?? tracking.isApproximateRoute),
                   activeUnitsCount: activeUnits.length,
+                  isDuplicateView: Boolean(inc.isDuplicateView),
                 };
               }
             } else if (!pendingIncidentInfo && user?.role !== 'staff' && inc.status) {
@@ -580,8 +595,14 @@ export const SafetyMapScreen: React.FC = () => {
                 incidentCode: inc.code || tracking.incidentCode,
                 title: inc.title || tracking.incidentTitle || inc.code || tracking.incidentCode,
                 status: String(inc.status),
+                isDuplicateView: Boolean(inc.isDuplicateView),
               };
             }
+          }
+        } else if (trackingRes.status === 403 || trackingRes.status === 404) {
+          inc.status = 'Cancelled';
+          if (inc.id === activeTrackingTargetId) {
+            navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
           }
         } else {
           if (
@@ -595,6 +616,7 @@ export const SafetyMapScreen: React.FC = () => {
               incidentCode: inc.code,
               title: inc.title || inc.code,
               status: String(inc.status),
+              isDuplicateView: Boolean(inc.isDuplicateView),
             };
           }
         }
@@ -623,7 +645,7 @@ export const SafetyMapScreen: React.FC = () => {
           inc.mediaItems?.some(isNonAudioMedia) ||
           inc.mediaUrls?.some((u) => isNonAudioMedia({ mediaUrl: u }))
         );
-        return !inc.latitude || !inc.longitude || !hasEventType || !inc.code || !hasPhoto;
+        return !inc.latitude || !inc.longitude || !hasEventType || !inc.code || (!inc.isDuplicateView && !hasPhoto);
       });
       if (needDetailIncidents.length > 0) {
         await Promise.all(
@@ -633,10 +655,11 @@ export const SafetyMapScreen: React.FC = () => {
               if (isCompletedOrCancelled(inc.id, detail?.status)) {
                 inc.status = 'Cancelled';
                 if (inc.id === activeTrackingTargetId) {
-                  navigation.setParams({ trackingIncidentId: undefined });
+                  navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
                 }
                 return;
               }
+              if (detail?.viewedAsDuplicateReporter) inc.isDuplicateView = true;
               if (detail?.status) inc.status = detail.status;
               if (detail?.latitude && detail?.longitude) {
                 inc.latitude = detail.latitude;
@@ -651,8 +674,11 @@ export const SafetyMapScreen: React.FC = () => {
               if (detail?.title) inc.title = detail.title;
               if (detail?.description) inc.description = detail.description;
             } catch (err: any) {
-              if (err?.response?.status === 404) {
+              if (err?.response?.status === 404 || err?.response?.status === 403) {
                 inc.status = 'Cancelled';
+                if (inc.id === activeTrackingTargetId) {
+                  navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
+                }
               }
             }
           })
@@ -660,6 +686,16 @@ export const SafetyMapScreen: React.FC = () => {
       }
 
       activeIncidents = activeIncidents.filter((inc) => !isCompletedOrCancelled(inc.id, inc.status));
+
+      // Đồng bộ lại cờ isDuplicateView cho thẻ ETA nếu detail BE trả viewedAsDuplicateReporter
+      if (latestEtaInfo) {
+        const matchedEta = activeIncidents.find((x) => x.id === latestEtaInfo!.incidentId);
+        if (!matchedEta) {
+          latestEtaInfo = null;
+        } else if (matchedEta.isDuplicateView) {
+          latestEtaInfo.isDuplicateView = true;
+        }
+      }
 
       // Đồng bộ lại trạng thái mới nhất (hoặc xóa nếu đã hoàn thành/hủy sau khi backfill detail)
       if (pendingIncidentInfo) {
@@ -672,6 +708,7 @@ export const SafetyMapScreen: React.FC = () => {
             incidentCode: matched.code || pendingIncidentInfo.incidentCode,
             title: matched.title || matched.code || pendingIncidentInfo.title,
             status: String(matched.status),
+            isDuplicateView: Boolean(matched.isDuplicateView || pendingIncidentInfo.isDuplicateView),
           };
         }
       }
@@ -763,6 +800,7 @@ export const SafetyMapScreen: React.FC = () => {
             Pending: 'PENDING',
             AiProcessing: 'PENDING',
             AiProcessed: 'PENDING',
+            Linked: 'PENDING',
             Verified: 'VERIFIED',
             Dispatched: 'DISPATCHED',
             Escalated: 'DISPATCHED',
@@ -774,6 +812,7 @@ export const SafetyMapScreen: React.FC = () => {
             Pending: 'CHỜ TIẾP NHẬN',
             AiProcessing: 'CHỜ TIẾP NHẬN',
             AiProcessed: 'CHỜ TIẾP NHẬN',
+            Linked: 'CHỜ TIẾP NHẬN',
             Verified: 'ĐÃ TIẾP NHẬN',
             Dispatched: 'ĐÃ ĐIỀU PHỐI',
             Escalated: 'ĐÃ ĐIỀU PHỐI',
@@ -1082,8 +1121,13 @@ export const SafetyMapScreen: React.FC = () => {
     });
     const unsubIncStatus = mobileIncidentHub.on(MobileHubEvents.ReceiveIncidentStatus, (evt: any) => {
       const nextStatus = String(evt?.status || evt?.Status || '').toLowerCase();
-      if (trackingIncidentId && (nextStatus === 'completed' || nextStatus === 'cancelled')) {
-        navigation.setParams({ trackingIncidentId: undefined });
+      const evtId = String(evt?.id || evt?.Id || evt?.incidentId || evt?.IncidentId || '').toLowerCase();
+      if (
+        trackingIncidentId &&
+        (nextStatus === 'completed' || nextStatus === 'cancelled') &&
+        (!evtId || evtId === String(trackingIncidentId).toLowerCase())
+      ) {
+        navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
       }
       loadMapData(true);
     });
@@ -1361,8 +1405,8 @@ export const SafetyMapScreen: React.FC = () => {
     Keyboard.dismiss();
     try {
       // 1. Gỡ bỏ target theo dõi sự cố trùng nếu được truyền từ màn khác sang
-      if (trackingIncidentId) {
-        navigation.setParams({ trackingIncidentId: undefined });
+      if (trackingIncidentId || isViewingDuplicateHistory) {
+        navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
       }
 
       // 2. Reset vị trí về GPS thực của thiết bị
@@ -1425,7 +1469,7 @@ export const SafetyMapScreen: React.FC = () => {
         // ignore
       }
 
-      navigation.setParams({ trackingIncidentId: undefined });
+      navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
       setIsSosSuccessModalVisible(false);
       setActiveReportedIncident(null);
       setActiveTrackingEta(null);
@@ -1884,7 +1928,7 @@ export const SafetyMapScreen: React.FC = () => {
               )}
             </TouchableOpacity>
 
-            {!isViewingDuplicateHistory && (
+            {!activeTrackingEta.isDuplicateView && (
               <TouchableOpacity
                 style={styles.etaSupplementRow}
                 activeOpacity={0.8}
@@ -1907,6 +1951,7 @@ export const SafetyMapScreen: React.FC = () => {
             : raw === '4' ? 'Dispatched'
             : raw === '5' ? 'InProgress'
             : raw === '8' ? 'Escalated'
+            : raw === '9' ? 'Linked'
             : raw;
           const isEnUi = currentLang === 'en';
           const bannerMeta =
@@ -1937,7 +1982,7 @@ export const SafetyMapScreen: React.FC = () => {
                       labelColor: '#1E40AF',
                       textColor: '#2563EB',
                     }
-                  : st === 'Pending' || st === 'AiProcessing' || st === 'AiProcessed'
+                  : st === 'Pending' || st === 'AiProcessing' || st === 'AiProcessed' || st === 'Linked'
                     ? {
                         badge: isEnUi ? 'PENDING' : 'CHỜ TIẾP NHẬN',
                         sub: isEnUi ? 'Signal received • Waiting for dispatcher verification' : 'Đã gửi tín hiệu • Chờ điều phối viên tiếp nhận',
@@ -1968,16 +2013,18 @@ export const SafetyMapScreen: React.FC = () => {
               </View>
             </View>
 
-            <TouchableOpacity
-              style={styles.etaSupplementRow}
-              activeOpacity={0.8}
-              onPress={() => setSupplementIncidentId(pendingIncident.incidentId)}
-            >
-              <PlusCircle size={13} color="#0284C7" />
-              <Text style={styles.etaSupplementText}>
-                {isEnUi ? 'Add scene details' : 'Bổ sung thông tin hiện trường'}
-              </Text>
-            </TouchableOpacity>
+            {!pendingIncident.isDuplicateView && (
+              <TouchableOpacity
+                style={styles.etaSupplementRow}
+                activeOpacity={0.8}
+                onPress={() => setSupplementIncidentId(pendingIncident.incidentId)}
+              >
+                <PlusCircle size={13} color="#0284C7" />
+                <Text style={styles.etaSupplementText}>
+                  {isEnUi ? 'Add scene details' : 'Bổ sung thông tin hiện trường'}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
           );
         })() : null}

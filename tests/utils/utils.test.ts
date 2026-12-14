@@ -4,6 +4,13 @@ import { formatDate, formatCurrency, truncateString } from '@/utils/formatters';
 import { getIncidentCategoryKey, resolveIncidentCategory, resolveVehicleMeta } from '@/utils/incidentFleetMeta';
 import { applyTranscriptToNote } from '@/hooks/useMobileAudioRecorder';
 import {
+  getActiveTrackingUnits,
+  isTrackingIncidentClosed,
+  pickHighlightTrackingUnit,
+  resolveAggregateDispatchStatus,
+  summarizeDispatchedUnits,
+} from '@/utils/citizenTracking';
+import {
   validateDobAge18,
   mapGenderToBackend,
   mapGenderFromBackend,
@@ -85,5 +92,80 @@ describe('Mobile pure utils, fleet meta, DOB validation & audio transcript merge
 
     expect(mapDateOfBirthToBackend('3/12/2000')).toBe('2000-12-03T00:00:00.000Z');
     expect(mapDateOfBirthToBackend('')).toBeNull();
+  });
+
+  it('aggregates multi-team / reinforcement tracking status, closest highlight unit, and partial completion correctly', () => {
+    const baseTracking: any = {
+      incidentId: 'inc-1',
+      incidentTitle: 'Cháy xưởng',
+      incidentAddress: 'KCN',
+      incidentLat: 10.8,
+      incidentLng: 106.8,
+      incidentStatus: 'InProgress',
+      incidentSeverity: 'Level3',
+      dispatchStatus: 'EnRoute',
+      routeTrajectory: [],
+      distanceKm: 5,
+      estimatedArrivalMinutes: 10,
+      units: [
+        {
+          assignmentId: 'a1',
+          rescueUnitId: 'u1',
+          plateNumber: '51A-111.11',
+          vehicleLat: 10.81,
+          vehicleLng: 106.81,
+          routeTrajectory: [],
+          distanceKm: 5,
+          estimatedArrivalMinutes: 10,
+          dispatchStatus: 'EnRoute',
+        },
+        {
+          assignmentId: 'a2',
+          rescueUnitId: 'u2',
+          plateNumber: '51B-222.22',
+          vehicleLat: 10.8,
+          vehicleLng: 106.8,
+          routeTrajectory: [],
+          distanceKm: 0,
+          estimatedArrivalMinutes: 0,
+          dispatchStatus: 'OnScene',
+        },
+      ],
+    };
+
+    // Reinforcement arrived OnScene before primary -> aggregate status & highlight immediately reflect OnScene
+    expect(getActiveTrackingUnits(baseTracking)).toHaveLength(2);
+    expect(resolveAggregateDispatchStatus(baseTracking)).toBe('OnScene');
+    expect(pickHighlightTrackingUnit(getActiveTrackingUnits(baseTracking))?.plateNumber).toBe('51B-222.22');
+    expect(isTrackingIncidentClosed('InProgress', baseTracking)).toBe(false);
+
+    // Primary completes while reinforcement is still EnRoute -> incident NOT closed yet, shifts cleanly to reinforcement
+    const afterPrimaryDone = {
+      ...baseTracking,
+      dispatchStatus: 'Completed',
+      units: [
+        { ...baseTracking.units[0], dispatchStatus: 'Completed' },
+        { ...baseTracking.units[1], dispatchStatus: 'EnRoute', estimatedArrivalMinutes: 4, distanceKm: 1.8 },
+      ],
+    };
+    expect(isTrackingIncidentClosed('InProgress', afterPrimaryDone)).toBe(false);
+    expect(getActiveTrackingUnits(afterPrimaryDone).map((u) => u.plateNumber)).toEqual(['51B-222.22']);
+    expect(resolveAggregateDispatchStatus(afterPrimaryDone)).toBe('EnRoute');
+
+    // PendingDispatch with no accepted units returns empty activeUnits (never fakes a unit)
+    expect(
+      getActiveTrackingUnits({ ...baseTracking, dispatchStatus: 'PendingDispatch', units: [] })
+    ).toEqual([]);
+
+    // Incident closes only when incidentStatus is Completed/Cancelled
+    expect(isTrackingIncidentClosed('Completed', afterPrimaryDone)).toBe(true);
+
+    // Summary tracks partial completion accurately
+    expect(
+      summarizeDispatchedUnits([
+        { plateNumber: '51A-111.11', unitType: 'FireTruck', status: 'Completed' },
+        { plateNumber: '51B-222.22', unitType: 'Ambulance', status: 'OnScene' },
+      ])
+    ).toEqual({ total: 2, completedCount: 1, activeCount: 1, onSceneCount: 1 });
   });
 });

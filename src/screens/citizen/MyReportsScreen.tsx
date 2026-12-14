@@ -37,6 +37,7 @@ import { useTranslation } from 'react-i18next';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { mobileIncidentHub, MobileHubEvents } from '../../services/signalr.service';
 import { SupplementModal, CitizenTrackingModal } from '../../components/citizen';
+import { summarizeDispatchedUnits } from '../../utils/citizenTracking';
 
 const isDuplicateCancellation = (reason?: string | number | null) => {
   const r = String(reason ?? '').toLowerCase();
@@ -155,6 +156,56 @@ const ReportCard = React.memo<ReportCardProps>(
           );
         })()}
 
+        {/* Per-unit rescue progress (shows primary + reinforcement teams & partial completion) */}
+        {item.dispatchedUnits && item.dispatchedUnits.length > 0 && (() => {
+          const isEnUi = !String(t('common.cancel', 'Hủy')).toLowerCase().includes('hủy');
+          const summary = summarizeDispatchedUnits(item.dispatchedUnits);
+          const isPartialDone =
+            summary.completedCount > 0 &&
+            summary.activeCount > 0 &&
+            item.status !== IncidentStatus.Completed &&
+            item.status !== IncidentStatus.Cancelled;
+          const unitBadgeMeta = (st?: string) => {
+            switch (st) {
+              case 'Completed':
+                return { label: isEnUi ? 'Completed' : 'Đã xong', bg: '#ECFDF5', text: '#047857', border: '#A7F3D0' };
+              case 'OnScene':
+                return { label: isEnUi ? 'On Scene' : 'Tại hiện trường', bg: '#EFF6FF', text: '#1D4ED8', border: '#BFDBFE' };
+              case 'EnRoute':
+                return { label: isEnUi ? 'En Route' : 'Đang di chuyển', bg: '#FEF3C7', text: '#B45309', border: '#FDE68A' };
+              default:
+                return { label: isEnUi ? 'Accepted' : 'Đã nhận lệnh', bg: '#F5F3FF', text: '#6D28D9', border: '#DDD6FE' };
+            }
+          };
+          return (
+            <View style={styles.unitsProgressWrap}>
+              {isPartialDone && (
+                <Text style={styles.unitsPartialNote}>
+                  {isEnUi
+                    ? `${summary.completedCount}/${summary.total} units completed • Waiting for remaining team`
+                    : `${summary.completedCount}/${summary.total} đội đã hoàn thành • Đang chờ đội còn lại nghiệm thu`}
+                </Text>
+              )}
+              <View style={styles.unitsChipRow}>
+                {item.dispatchedUnits.map((u, idx) => {
+                  const meta = unitBadgeMeta(u.status);
+                  return (
+                    <View
+                      key={`${u.plateNumber || 'u'}-${idx}`}
+                      style={[styles.unitChip, { backgroundColor: meta.bg, borderColor: meta.border }]}
+                    >
+                      <Truck size={11} color={meta.text} />
+                      <Text style={[styles.unitChipText, { color: meta.text }]}>
+                        {u.plateNumber || (isEnUi ? 'Unit' : 'Xe')} · {meta.label}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          );
+        })()}
+
         {/* Confirmed duplicate notice (only after Operator confirms) */}
         {isConfirmedDuplicateReport(item) ? (() => {
           const parentStatus = item.linkedTo?.status as string | undefined;
@@ -238,24 +289,32 @@ export const MyReportsScreen: React.FC = () => {
 
   const fetchIncidents = useCallback(async () => {
     try {
+      // Chưa đăng nhập: không hiển thị báo cáo cũ lưu tạm trong thiết bị (tránh lộ cache từ tài khoản trước)
+      if (!isAuthenticated) {
+        setIncidents([]);
+        return;
+      }
+
       let items: IncidentResponseDto[] = [];
+      let fetchedFromServer = false;
       const localCachedIncidents = (await storage.getItem<IncidentResponseDto[]>('MY_REPORTED_INCIDENTS_CACHE')) || [];
 
-      // 1. Nếu đã đăng nhập: Gọi API chuyên biệt theo quyền hạn
-      if (isAuthenticated) {
-        if (user?.role === 'staff') {
-          // Staff / Operator
-          try {
-            const result = await incidentService.getIncidents({ pageSize: 50 });
-            items = result.items || [];
-          } catch {
-            // fallback
-          }
-        } else {
-          // Citizen: Gọi endpoint GET /api/incidents/my-reports dành riêng cho công dân (tránh 403 Forbidden)
-          try {
-            const result = await incidentService.getMyReports({ pageSize: 50 });
-            items = (result.items || []).map((item) => ({
+      // 1. Đã đăng nhập: Gọi API chuyên biệt theo quyền hạn
+      if (user?.role === 'staff') {
+        // Staff / Operator
+        try {
+          const result = await incidentService.getIncidents({ pageSize: 50 });
+          items = result.items || [];
+          fetchedFromServer = true;
+        } catch {
+          // fallback
+        }
+      } else {
+        // Citizen: Gọi endpoint GET /api/incidents/my-reports dành riêng cho công dân (tránh 403 Forbidden)
+        try {
+          const result = await incidentService.getMyReports({ pageSize: 50 });
+          fetchedFromServer = true;
+          items = (result.items || []).map((item) => ({
               id: item.id,
               code: item.code,
               title: item.title,
@@ -282,6 +341,7 @@ export const MyReportsScreen: React.FC = () => {
               createdAt: item.reportedAt,
               updatedAt: item.reportedAt,
               verifiedAt: item.verifiedAt,
+              dispatchedUnits: item.dispatchedUnits,
               mediaItems:
                 item.mediaItems && item.mediaItems.length > 0
                   ? item.mediaItems
@@ -332,15 +392,22 @@ export const MyReportsScreen: React.FC = () => {
           } catch (err) {
             console.warn('Lỗi tải my-reports:', err);
           }
-        }
       }
 
-      // 2. Bổ sung các sự cố lưu tạm từ thiết bị này (kể cả khi báo SOS ẩn danh / chưa đăng nhập)
-      const existingIdSet = new Set(items.map((i) => i.id));
-      for (const cached of localCachedIncidents) {
-        if (!existingIdSet.has(cached.id)) {
-          items.push(cached);
-          existingIdSet.add(cached.id);
+      // 2. Chỉ dùng cache cục bộ làm fallback khi mất mạng không tải được từ server; nếu server đã trả về thì dọn cache thừa
+      if (!fetchedFromServer) {
+        const existingIdSet = new Set(items.map((i) => i.id));
+        for (const cached of localCachedIncidents) {
+          if (!existingIdSet.has(cached.id)) {
+            items.push(cached);
+            existingIdSet.add(cached.id);
+          }
+        }
+      } else if (localCachedIncidents.length > 0) {
+        const serverIdSet = new Set(items.map((i) => i.id));
+        const pruned = localCachedIncidents.filter((c) => serverIdSet.has(c.id));
+        if (pruned.length !== localCachedIncidents.length) {
+          void storage.setItem('MY_REPORTED_INCIDENTS_CACHE', pruned);
         }
       }
 
@@ -834,6 +901,33 @@ const styles = StyleSheet.create({
   metaText: {
     fontSize: 11,
     color: '#94A3B8',
+  },
+  unitsProgressWrap: {
+    marginTop: 2,
+    gap: 5,
+  },
+  unitsPartialNote: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#047857',
+  },
+  unitsChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  unitChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  unitChipText: {
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   actionRowContainer: {
     borderTopWidth: 1,

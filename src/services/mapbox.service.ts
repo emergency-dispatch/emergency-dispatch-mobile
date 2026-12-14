@@ -157,7 +157,7 @@ class MapboxService {
         try {
           const osmUrl = `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json&accept-language=${lang}`;
           const res = await fetch(osmUrl, {
-            headers: { 'User-Agent': 'ResQ-EmergencyDispatch-Mobile/1.0.3' },
+            headers: { 'User-Agent': 'ResQ-EmergencyDispatch-Mobile/1.1.1' },
             signal: controller.signal,
           });
           if (res?.ok) {

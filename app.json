@@ -25,7 +25,7 @@
     },
     "android": {
       "package": "com.emergencydispatch.mobile",
-      "versionCode": 4,
+      "versionCode": 5,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",

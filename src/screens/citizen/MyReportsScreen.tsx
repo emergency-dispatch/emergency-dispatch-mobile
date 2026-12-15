@@ -111,6 +111,46 @@ const ReportCard = React.memo<ReportCardProps>(
             <Text style={styles.aiSummary}>
               {item.aiClassification.summary.replace(/^\[.*?\]\s*/, '')}
             </Text>
+            {(() => {
+              const dist = item.aiClassification?.modelProbabilities?.find(
+                (m) => m.incidentTypeProbabilities
+              )?.incidentTypeProbabilities;
+              if (!dist) return null;
+              const rawItems: Array<{ key: 'fire' | 'accident' | 'none'; label: string; color: string; value: number }> = [
+                { key: 'fire', label: String(t('incidents.fire', 'Cháy nổ')), color: '#EF4444', value: dist.fire ?? 0 },
+                { key: 'accident', label: String(t('incidents.accident', 'Tai nạn')), color: '#F59E0B', value: dist.accident ?? 0 },
+                { key: 'none', label: String(t('incidents.none', 'Không có sự cố')), color: '#94A3B8', value: dist.none ?? 0 },
+              ];
+              const items = rawItems.sort((a, b) => b.value - a.value);
+              return (
+                <View style={styles.aiProbWrap}>
+                  <View style={styles.aiProbBar}>
+                    {items.map((p) =>
+                      p.value > 0 ? (
+                        <View
+                          key={p.key}
+                          style={{
+                            flex: p.value,
+                            backgroundColor: p.color,
+                            height: '100%',
+                          }}
+                        />
+                      ) : null
+                    )}
+                  </View>
+                  <View style={styles.aiProbLabels}>
+                    {items.map((p, idx) => (
+                      <View key={p.key} style={styles.aiProbItem}>
+                        <View style={[styles.aiProbDot, { backgroundColor: p.color }]} />
+                        <Text style={[styles.aiProbText, idx === 0 && styles.aiProbTextTop]}>
+                          {p.label} {Math.round(p.value * 1000) / 10}%
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              );
+            })()}
           </View>
         )}
 
@@ -938,6 +978,43 @@ const styles = StyleSheet.create({
   unitChipText: {
     fontSize: 10.5,
     fontWeight: '700',
+  },
+  aiProbWrap: {
+    marginTop: 6,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#E0F2FE',
+    gap: 5,
+  },
+  aiProbBar: {
+    height: 5,
+    borderRadius: 999,
+    overflow: 'hidden',
+    flexDirection: 'row',
+    backgroundColor: '#E2E8F0',
+  },
+  aiProbLabels: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  aiProbItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  aiProbDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  aiProbText: {
+    fontSize: 10.5,
+    color: '#475569',
+  },
+  aiProbTextTop: {
+    fontWeight: '700',
+    color: '#0F172A',
   },
   actionRowContainer: {
     borderTopWidth: 1,

@@ -38,6 +38,17 @@ export interface AudioAttachmentInputDto {
   uploadToken: string;
 }
 
+export type AiIncidentTypeKey = 'fire' | 'accident' | 'none';
+
+export type IncidentTypeProbabilities = Record<AiIncidentTypeKey, number>;
+
+export interface AiModelProbabilityDto {
+  model: string;
+  probabilitySource: string;
+  allProbabilities: Record<string, number> | null;
+  incidentTypeProbabilities: IncidentTypeProbabilities | null;
+}
+
 export interface AiClassificationResultDto {
   hazardTags: string[];
   severityScore: number;
@@ -48,6 +59,7 @@ export interface AiClassificationResultDto {
   processingDurationMs: number;
   eventType?: string | null;
   incidentType?: string | null;
+  modelProbabilities?: AiModelProbabilityDto[] | null;
 }
 
 export interface CreateIncidentDto {

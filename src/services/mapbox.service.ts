@@ -1,5 +1,9 @@
 import * as Location from 'expo-location';
+import { apiService } from '../api/client';
+import { Endpoints } from '../api/endpoints';
 import { getCurrentLanguage } from '../i18n';
+import type { BackendApiResponse } from '../types/auth';
+import type { AssignmentRouteDto, TrafficAvoidPointDto } from '../types/dispatch';
 
 export const MAPBOX_ACCESS_TOKEN =
   process.env.EXPO_PUBLIC_MAPBOX_TOKEN ||
@@ -46,6 +50,33 @@ export interface RoutePoint {
 
 const routeCache = new Map<string, { result: RouteDetailResult; timestamp: number }>();
 const ROUTE_CACHE_TTL_MS = 60000; // 60s in-memory route cache
+const AVOID_POINTS_CACHE_TTL_MS = 15000;
+const AVOID_MIN_ENDPOINT_METERS = 300;
+const MAPBOX_MAX_EXCLUDE_POINTS = 50;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let avoidPointsCache: { points: TrafficAvoidPointDto[]; ts: number } | null = null;
+
+const approxMetersBetween = (lat1: number, lng1: number, lat2: number, lng2: number): number => {
+  const mPerDegLat = 111_320;
+  const mPerDegLng = 111_320 * Math.cos((((lat1 + lat2) / 2) * Math.PI) / 180);
+  return Math.hypot((lat2 - lat1) * mPerDegLat, (lng2 - lng1) * mPerDegLng);
+};
+
+const getTrafficAvoidPoints = async (): Promise<TrafficAvoidPointDto[]> => {
+  if (avoidPointsCache && Date.now() - avoidPointsCache.ts < AVOID_POINTS_CACHE_TTL_MS) {
+    return avoidPointsCache.points;
+  }
+  try {
+    const res = await apiService.get<BackendApiResponse<TrafficAvoidPointDto[]>>(
+      Endpoints.TRAFFIC.AVOID_POINTS
+    );
+    const points = res?.success && Array.isArray(res.data) ? res.data : [];
+    avoidPointsCache = { points, ts: Date.now() };
+    return points;
+  } catch {
+    return [];
+  }
+};
 
 // Mặc định ưu tiên Khu Công nghệ cao (SHTP) & TP.HCM khi tìm địa chỉ
 const SHTP_ANCHOR = { latitude: 10.8441, longitude: 106.8089 };
@@ -462,6 +493,44 @@ class MapboxService {
   }
 
   /**
+   * Ưu tiên lấy tuyến đường bộ từ Backend (`GET /api/dispatch/assignments/{id}/route`) vì BE tự tránh
+   * điểm ùn tắc đã xác nhận và trả `reroutedAroundTrafficJam` / `trafficJamsOnRoute`.
+   * Lỗi mạng hoặc tuyến xấp xỉ -> dự phòng `getRouteWithDetails`.
+   */
+  async getAssignmentRouteWithDetails(
+    assignmentId: string | undefined,
+    origin: { latitude: number; longitude: number },
+    destination: { latitude: number; longitude: number }
+  ): Promise<RouteDetailResult> {
+    if (assignmentId && UUID_RE.test(assignmentId)) {
+      try {
+        const res = await apiService.get<BackendApiResponse<AssignmentRouteDto>>(
+          Endpoints.DISPATCH.ASSIGNMENT_ROUTE(assignmentId),
+          {
+            params: {
+              fromLat: origin.latitude,
+              fromLng: origin.longitude,
+            },
+          }
+        );
+        const dto = res?.success ? res.data : undefined;
+        if (dto && !dto.isApproximate && Array.isArray(dto.points) && dto.points.length >= 2) {
+          return {
+            points: dto.points.map((p) => ({ latitude: p.latitude, longitude: p.longitude })),
+            distanceKm: Math.round((dto.distanceKm || 0) * 10) / 10,
+            durationMinutes: Math.max(1, Math.round(dto.durationMinutes || 1)),
+            reroutedAroundTrafficJam: dto.reroutedAroundTrafficJam,
+            trafficJamsOnRoute: dto.trafficJamsOnRoute,
+          };
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    return this.getRouteWithDetails(origin, destination);
+  }
+
+  /**
    * Get driving route with realistic points, distance (km) and ETA (minutes)
    */
   async getRouteWithDetails(
@@ -474,12 +543,25 @@ class MapboxService {
       return cached.result;
     }
 
-    // 1. Try Mapbox Directions API (with 2.5s timeout)
+    // 1. Try Mapbox Directions API (with 2.5s timeout + exclude confirmed traffic jams)
     if (MAPBOX_ACCESS_TOKEN && !MAPBOX_ACCESS_TOKEN.includes('dummy')) {
       try {
+        const avoidPoints = await getTrafficAvoidPoints();
+        const activeAvoid = avoidPoints
+          .filter(
+            (p) =>
+              approxMetersBetween(p.latitude, p.longitude, origin.latitude, origin.longitude) >= AVOID_MIN_ENDPOINT_METERS &&
+              approxMetersBetween(p.latitude, p.longitude, destination.latitude, destination.longitude) >= AVOID_MIN_ENDPOINT_METERS
+          )
+          .slice(0, MAPBOX_MAX_EXCLUDE_POINTS);
+        const excludeParam =
+          activeAvoid.length > 0
+            ? `&exclude=${encodeURIComponent(activeAvoid.map((p) => `point(${p.longitude} ${p.latitude})`).join(','))}`
+            : '';
+
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 2500);
-        const mapboxDirUrl = `https://api.mapbox.com/directions/v5/mapbox/driving/${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}?geometries=geojson&overview=full&access_token=${MAPBOX_ACCESS_TOKEN}`;
+        const mapboxDirUrl = `https://api.mapbox.com/directions/v5/mapbox/driving/${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}?geometries=geojson&overview=full${excludeParam}&access_token=${MAPBOX_ACCESS_TOKEN}`;
         const res = await fetch(mapboxDirUrl, { signal: controller.signal });
         clearTimeout(timeoutId);
         if (res.ok) {
@@ -557,6 +639,8 @@ export interface RouteDetailResult {
   distanceKm: number;
   durationMinutes: number;
   isApproximate?: boolean;
+  reroutedAroundTrafficJam?: boolean;
+  trafficJamsOnRoute?: number;
 }
 
 export const isValidVietnamRoute = (points?: RoutePoint[]): boolean => {

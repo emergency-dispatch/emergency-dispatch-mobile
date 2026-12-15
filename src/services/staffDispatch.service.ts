@@ -19,6 +19,8 @@ import {
   ReportTrafficHotspotPayload,
   FieldIncidentReportPayload,
   FieldIncidentReportResultDto,
+  AssignmentRouteDto,
+  TrafficAvoidPointDto,
 } from '../types/dispatch';
 import { CitizenTracking, IncidentResponseDto } from '../types/incident';
 
@@ -443,6 +445,48 @@ export const staffDispatchService = {
       return response.data || null;
     } catch {
       return null;
+    }
+  },
+
+  /**
+   * GET /api/dispatch/assignments/{id}/route
+   * Lấy tuyến đường bộ từ Backend (OSRM tự tránh điểm ùn tắc đã xác nhận)
+   */
+  async getAssignmentRoute(
+    id: string,
+    fromLat?: number,
+    fromLng?: number
+  ): Promise<AssignmentRouteDto | null> {
+    try {
+      const params =
+        typeof fromLat === 'number' &&
+        typeof fromLng === 'number' &&
+        Number.isFinite(fromLat) &&
+        Number.isFinite(fromLng)
+          ? { fromLat, fromLng }
+          : undefined;
+      const response = await apiService.get<BackendApiResponse<AssignmentRouteDto>>(
+        Endpoints.DISPATCH.ASSIGNMENT_ROUTE(id),
+        { params }
+      );
+      return response.success && response.data ? response.data : null;
+    } catch {
+      return null;
+    }
+  },
+
+  /**
+   * GET /api/traffic/avoid-points
+   * Lấy danh sách điểm ùn tắc đã xác nhận cần tránh (tối đa 50 điểm)
+   */
+  async getTrafficAvoidPoints(): Promise<TrafficAvoidPointDto[]> {
+    try {
+      const response = await apiService.get<BackendApiResponse<TrafficAvoidPointDto[]>>(
+        Endpoints.TRAFFIC.AVOID_POINTS
+      );
+      return response.success && Array.isArray(response.data) ? response.data : [];
+    } catch {
+      return [];
     }
   },
 

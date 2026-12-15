@@ -31,6 +31,8 @@ import {
   Plus,
   Minus,
   Crosshair,
+  AlertTriangle,
+  Route as RouteIcon,
 } from 'lucide-react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import { ConfirmationModal } from '../common/ConfirmationModal';
@@ -68,6 +70,10 @@ export const EmergencyAlertModal: React.FC<EmergencyAlertModalProps> = ({
   const insets = useSafeAreaInsets();
   const [isRejectModalVisible, setIsRejectModalVisible] = useState<boolean>(false);
   const [routeCoordinates, setRouteCoordinates] = useState<RoutePoint[]>([]);
+  const [routeDistanceKm, setRouteDistanceKm] = useState<number | undefined>(undefined);
+  const [routeEtaMinutes, setRouteEtaMinutes] = useState<number | undefined>(undefined);
+  const [reroutedAroundTrafficJam, setReroutedAroundTrafficJam] = useState<boolean>(false);
+  const [trafficJamsOnRoute, setTrafficJamsOnRoute] = useState<number>(0);
 
   // Map refs & zoom / expand states
   const mapRef = useRef<MapboxViewRef>(null);
@@ -140,15 +146,23 @@ export const EmergencyAlertModal: React.FC<EmergencyAlertModalProps> = ({
     ];
   }, [incident, vehicleMeta, categoryMeta]);
 
-  // Fetch actual driving route from OSRM / fallback to linear route
+  // Fetch actual driving route from Backend (avoiding confirmed traffic jams) with OSRM/Mapbox fallback
   useEffect(() => {
     if (visible && incident?.originCoords && incident?.targetCoords) {
       let isMounted = true;
       mapboxService
-        .getRoute(incident.originCoords, incident.targetCoords)
-        .then((coords) => {
+        .getAssignmentRouteWithDetails(
+          assignmentId || incident.assignmentId,
+          incident.originCoords,
+          incident.targetCoords
+        )
+        .then((res) => {
           if (isMounted) {
-            setRouteCoordinates(coords);
+            setRouteCoordinates(res.points);
+            setRouteDistanceKm(res.distanceKm);
+            setRouteEtaMinutes(res.durationMinutes);
+            setReroutedAroundTrafficJam(Boolean(res.reroutedAroundTrafficJam));
+            setTrafficJamsOnRoute(res.trafficJamsOnRoute ?? 0);
           }
         })
         .catch(() => {
@@ -161,7 +175,7 @@ export const EmergencyAlertModal: React.FC<EmergencyAlertModalProps> = ({
         isMounted = false;
       };
     }
-  }, [visible, incident]);
+  }, [visible, assignmentId, incident]);
 
   // Animation loops & vibration alert
   useEffect(() => {
@@ -428,9 +442,25 @@ export const EmergencyAlertModal: React.FC<EmergencyAlertModalProps> = ({
               <View style={styles.mapEtaFloatingBadge}>
                 <Navigation size={moderateScale(11)} color="#0284C7" />
                 <Text style={styles.mapEtaFloatingText}>
-                  {incident.distanceKm} km • ~{incident.etaMinutes} phút
+                  {routeDistanceKm ?? incident.distanceKm} km • ~{routeEtaMinutes ?? incident.etaMinutes} phút
                 </Text>
               </View>
+
+              {trafficJamsOnRoute > 0 ? (
+                <View style={[styles.mapRouteStatusBadge, styles.mapRouteStatusWarning]}>
+                  <AlertTriangle size={moderateScale(11)} color="#92400E" />
+                  <Text style={styles.mapRouteStatusWarningText}>
+                    Tuyến đi qua điểm ùn tắc đã xác nhận
+                  </Text>
+                </View>
+              ) : reroutedAroundTrafficJam ? (
+                <View style={[styles.mapRouteStatusBadge, styles.mapRouteStatusRerouted]}>
+                  <RouteIcon size={moderateScale(11)} color="#065F46" />
+                  <Text style={styles.mapRouteStatusReroutedText}>
+                    Đã đổi tuyến tránh ùn tắc
+                  </Text>
+                </View>
+              ) : null}
 
               {/* Floating Map Controls (Zoom In, Zoom Out, Recenter, Fullscreen) */}
               <View style={styles.mapFloatingControls}>
@@ -1118,5 +1148,36 @@ const styles = StyleSheet.create({
     fontSize: moderateScale(9.5),
     color: '#D1FAE5',
     fontWeight: '600',
+  },
+  mapRouteStatusBadge: {
+    position: 'absolute',
+    bottom: verticalScale(10),
+    left: scale(10),
+    zIndex: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scale(4),
+    paddingHorizontal: scale(8),
+    paddingVertical: verticalScale(4),
+    borderRadius: moderateScale(8),
+    borderWidth: 1,
+  },
+  mapRouteStatusWarning: {
+    backgroundColor: '#FEF3C7',
+    borderColor: '#F59E0B',
+  },
+  mapRouteStatusWarningText: {
+    fontSize: moderateScale(10),
+    fontWeight: '800',
+    color: '#92400E',
+  },
+  mapRouteStatusRerouted: {
+    backgroundColor: '#D1FAE5',
+    borderColor: '#10B981',
+  },
+  mapRouteStatusReroutedText: {
+    fontSize: moderateScale(10),
+    fontWeight: '800',
+    color: '#065F46',
   },
 });

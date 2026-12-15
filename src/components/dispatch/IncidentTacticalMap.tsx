@@ -14,6 +14,8 @@ import {
   CornerUpRight,
   Maximize2,
   Minimize2,
+  AlertTriangle,
+  Route as RouteIcon,
 } from 'lucide-react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import { MissionStage } from '../../types/dispatch';
@@ -32,6 +34,9 @@ interface IncidentTacticalMapProps {
   assignedUnit?: string;
   incidentTitle?: string;
   backendRouteTrajectory?: RoutePoint[];
+  assignmentId?: string;
+  reroutedAroundTrafficJam?: boolean;
+  trafficJamsOnRoute?: number;
   onRecenter?: () => void;
   isMapExpanded?: boolean;
   onToggleMapExpand?: () => void;
@@ -47,6 +52,9 @@ export const IncidentTacticalMap: React.FC<IncidentTacticalMapProps> = ({
   assignedUnit = 'Đội Cứu Hộ',
   incidentTitle = 'Hiện Trường Sự Cố',
   backendRouteTrajectory,
+  assignmentId,
+  reroutedAroundTrafficJam,
+  trafficJamsOnRoute,
   onRecenter,
   isMapExpanded = false,
   onToggleMapExpand,
@@ -55,6 +63,8 @@ export const IncidentTacticalMap: React.FC<IncidentTacticalMapProps> = ({
   const [sirenActive, setSirenActive] = useState<boolean>(true);
   const [trafficActive, setTrafficActive] = useState<boolean>(true);
   const [routeCoordinates, setRouteCoordinates] = useState<RoutePoint[]>([]);
+  const [localRerouted, setLocalRerouted] = useState<boolean | undefined>(undefined);
+  const [localJamsOnRoute, setLocalJamsOnRoute] = useState<number | undefined>(undefined);
 
   // Safe coordinates guaranteed to be within Vietnam bounds
   const safeOrigin = useMemo(() => {
@@ -110,10 +120,12 @@ export const IncidentTacticalMap: React.FC<IncidentTacticalMapProps> = ({
 
     let isMounted = true;
     mapboxService
-      .getRoute(safeOrigin, safeTarget)
-      .then((coords) => {
+      .getAssignmentRouteWithDetails(assignmentId, safeOrigin, safeTarget)
+      .then((res) => {
         if (isMounted) {
-          setRouteCoordinates(coords);
+          setRouteCoordinates(res.points);
+          setLocalRerouted(res.reroutedAroundTrafficJam);
+          setLocalJamsOnRoute(res.trafficJamsOnRoute);
         }
       })
       .catch(() => {
@@ -125,7 +137,10 @@ export const IncidentTacticalMap: React.FC<IncidentTacticalMapProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [backendRouteTrajectory, safeOrigin, safeTarget]);
+  }, [backendRouteTrajectory, assignmentId, safeOrigin, safeTarget]);
+
+  const effectiveRerouted = reroutedAroundTrafficJam ?? localRerouted;
+  const effectiveJamsOnRoute = trafficJamsOnRoute ?? localJamsOnRoute ?? 0;
 
   const handleRecenter = () => {
     if (mapRef.current) {
@@ -172,6 +187,34 @@ export const IncidentTacticalMap: React.FC<IncidentTacticalMapProps> = ({
           <Text style={styles.navEtaDist}>{distanceKm} km</Text>
         </View>
       </View>
+
+      {effectiveJamsOnRoute > 0 ? (
+        <View
+          style={[
+            styles.trafficStatusBanner,
+            styles.trafficStatusWarning,
+            isMapExpanded && { top: verticalScale(108) },
+          ]}
+        >
+          <AlertTriangle size={moderateScale(13)} color="#FDE68A" />
+          <Text style={styles.trafficStatusWarningText} numberOfLines={1}>
+            Tuyến đi qua điểm ùn tắc đã xác nhận
+          </Text>
+        </View>
+      ) : effectiveRerouted ? (
+        <View
+          style={[
+            styles.trafficStatusBanner,
+            styles.trafficStatusRerouted,
+            isMapExpanded && { top: verticalScale(108) },
+          ]}
+        >
+          <RouteIcon size={moderateScale(13)} color="#A7F3D0" />
+          <Text style={styles.trafficStatusReroutedText} numberOfLines={1}>
+            Đã đổi tuyến tránh ùn tắc
+          </Text>
+        </View>
+      ) : null}
 
       {/* Floating Tactical Controls (Right Side) */}
       <View
@@ -453,5 +496,37 @@ const styles = StyleSheet.create({
   sirenStatusText: {
     fontSize: moderateScale(10),
     fontWeight: '800',
+  },
+  trafficStatusBanner: {
+    position: 'absolute',
+    top: verticalScale(62),
+    left: scale(10),
+    zIndex: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scale(6),
+    paddingHorizontal: scale(10),
+    paddingVertical: verticalScale(5),
+    borderRadius: moderateScale(8),
+    borderWidth: 1,
+    maxWidth: '78%',
+  },
+  trafficStatusWarning: {
+    backgroundColor: 'rgba(120, 53, 15, 0.92)',
+    borderColor: 'rgba(245, 158, 11, 0.7)',
+  },
+  trafficStatusWarningText: {
+    fontSize: moderateScale(10.5),
+    fontWeight: '700',
+    color: '#FEF3C7',
+  },
+  trafficStatusRerouted: {
+    backgroundColor: 'rgba(6, 78, 59, 0.92)',
+    borderColor: 'rgba(16, 185, 129, 0.7)',
+  },
+  trafficStatusReroutedText: {
+    fontSize: moderateScale(10.5),
+    fontWeight: '700',
+    color: '#D1FAE5',
   },
 });

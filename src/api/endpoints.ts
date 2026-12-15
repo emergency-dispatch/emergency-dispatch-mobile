@@ -25,6 +25,7 @@ export const Endpoints = {
     FIELD_REPORT: '/dispatch/field-report',
     ASSIGNMENT_BY_ID: (id: string) => `/dispatch/assignments/${id}`,
     ASSIGNMENT_STATUS: (id: string) => `/dispatch/assignments/${id}/status`,
+    ASSIGNMENT_ROUTE: (id: string) => `/dispatch/assignments/${id}/route`,
     ASSIGNMENT_REJECT: (id: string) => `/dispatch/assignments/${id}/reject`,
     ASSIGNMENT_RESOLVE: (id: string) => `/dispatch/assignments/${id}/resolve`,
     TRACKING: (incidentId: string) => `/dispatch/tracking/incident/${incidentId}`,
@@ -46,6 +47,7 @@ export const Endpoints = {
   TRAFFIC: {
     REPORT: '/traffic/report',
     ACTIVE: '/traffic/active',
+    AVOID_POINTS: '/traffic/avoid-points',
     RESOLVE: (id: string) => `/traffic/${id}/resolve`,
   },
   INCIDENTS: {

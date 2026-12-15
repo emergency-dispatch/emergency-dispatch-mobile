@@ -253,6 +253,8 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
       // 2. Process assignments (find my assignment ID & stage)
       let foundAssignmentId: string | undefined;
       let cooperating: typeof assignments = [];
+      let reroutedAroundTrafficJam: boolean | undefined;
+      let trafficJamsOnRoute: number | undefined;
 
       if (assignments && assignments.length > 0) {
         const myAssignment = assignments.find(
@@ -273,8 +275,10 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
         cooperating = assignments.filter((u) => u.id !== (myAssignment?.id || activeAssignmentId));
       }
 
-      // If no valid tracking route from backend or only fallback straight line (<= 2 points), use fast local routing along streets
-      if (!newTrajectory || newTrajectory.length <= 2) {
+      const resolvedAssignmentId = foundAssignmentId || activeAssignmentId || activeIncidentData?.assignmentId;
+
+      // Always check backend assignment route when available so we have up-to-date avoidance + reroute metadata.
+      if (!newTrajectory || newTrajectory.length <= 2 || resolvedAssignmentId) {
         try {
           const curGps = useLocationStore.getState().coords;
           const hasRealGps = isCoordinatesInVietnam(curGps?.latitude, curGps?.longitude);
@@ -300,11 +304,23 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
                 longitude: 106.814,
                 label: activeIncidentData?.address || 'Hiện trường',
               };
-          const localRoute = await mapboxService.getRouteWithDetails(safeOrigin, safeTarget);
-          if (isMounted && localRoute.points.length > 2) {
-            newTrajectory = localRoute.points;
-            newDistanceKm = localRoute.distanceKm;
-            newEtaMinutes = localRoute.durationMinutes;
+          const localRoute = await mapboxService.getAssignmentRouteWithDetails(
+            resolvedAssignmentId,
+            safeOrigin,
+            safeTarget
+          );
+          if (isMounted) {
+            if (localRoute.reroutedAroundTrafficJam !== undefined) {
+              reroutedAroundTrafficJam = localRoute.reroutedAroundTrafficJam;
+            }
+            if (localRoute.trafficJamsOnRoute !== undefined) {
+              trafficJamsOnRoute = localRoute.trafficJamsOnRoute;
+            }
+            if ((!newTrajectory || newTrajectory.length <= 2) && localRoute.points.length > 2) {
+              newTrajectory = localRoute.points;
+              newDistanceKm = localRoute.distanceKm;
+              newEtaMinutes = localRoute.durationMinutes;
+            }
           }
         } catch {
           // ignore
@@ -336,6 +352,8 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
             : prev.targetCoords,
           distanceKm: newDistanceKm ?? prev.distanceKm,
           etaMinutes: newEtaMinutes ?? prev.etaMinutes,
+          reroutedAroundTrafficJam: reroutedAroundTrafficJam ?? prev.reroutedAroundTrafficJam,
+          trafficJamsOnRoute: trafficJamsOnRoute ?? prev.trafficJamsOnRoute,
           cooperatingUnits: cooperating && cooperating.length > 0 ? cooperating : prev.cooperatingUnits,
           assignmentId: foundAssignmentId || prev.assignmentId,
         };
@@ -837,6 +855,9 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
               assignedUnit={incident.assignedUnit}
               incidentTitle={incident.title}
               backendRouteTrajectory={routeTrajectory}
+              assignmentId={incident.assignmentId || activeAssignmentId || undefined}
+              reroutedAroundTrafficJam={incident.reroutedAroundTrafficJam}
+              trafficJamsOnRoute={incident.trafficJamsOnRoute}
               onRecenter={() => { }}
               isMapExpanded={true}
               onToggleMapExpand={handleToggleMapExpand}
@@ -952,6 +973,9 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
                 assignedUnit={incident.assignedUnit}
                 incidentTitle={incident.title}
                 backendRouteTrajectory={routeTrajectory}
+                assignmentId={incident.assignmentId || activeAssignmentId || undefined}
+                reroutedAroundTrafficJam={incident.reroutedAroundTrafficJam}
+                trafficJamsOnRoute={incident.trafficJamsOnRoute}
                 onRecenter={() => { }}
                 isMapExpanded={false}
                 onToggleMapExpand={handleToggleMapExpand}

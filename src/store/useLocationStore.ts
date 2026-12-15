@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { locationService, UserCurrentLocation } from '../services/location.service';
+import { isRawCoordinateAddress } from '../services/mapbox.service';
 
 interface LocationState {
   coords: {
@@ -43,8 +44,13 @@ export const useLocationStore = create<LocationState>((set, get) => ({
 
   refreshLocation: async (force = false) => {
     const state = get();
-    // Return custom or cached location if not forced
-    if (!force && (state.isCustomLocation || (state.hasLoadedInitialLocation && !state.isFetchingLocation))) {
+    const isCoordFallbackAddress = isRawCoordinateAddress(state.address);
+    // Return custom or cached location if not forced (re-resolve if previous geocode fell back to raw coords)
+    if (
+      !force &&
+      (state.isCustomLocation ||
+        (state.hasLoadedInitialLocation && !state.isFetchingLocation && !isCoordFallbackAddress))
+    ) {
       return {
         latitude: state.coords.latitude,
         longitude: state.coords.longitude,
@@ -61,7 +67,23 @@ export const useLocationStore = create<LocationState>((set, get) => ({
 
     inFlightLocationPromise = (async () => {
       try {
-        const loc = await locationService.getCurrentLocation();
+        const loc = await locationService.getCurrentLocation({
+          onCoords: ({ latitude, longitude }) => {
+            if (get().isCustomLocation) return;
+            set({
+              coords: { latitude, longitude },
+              hasLoadedInitialLocation: true,
+            });
+          },
+        });
+        if (get().isCustomLocation) {
+          set({ isFetchingLocation: false });
+          return {
+            latitude: get().coords.latitude,
+            longitude: get().coords.longitude,
+            address: get().address,
+          };
+        }
         set({
           coords: { latitude: loc.latitude, longitude: loc.longitude },
           address: loc.address,

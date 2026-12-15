@@ -61,6 +61,7 @@ export interface CreateIncidentDto {
   mediaUrls?: string[];
   audioAttachments?: AudioAttachmentInputDto[];
   reportedEventType?: 'FireExplosion' | 'TrafficAccident';
+  idempotencyKey?: string;
 }
 
 export interface LinkedToIncidentDto {
@@ -117,6 +118,7 @@ export interface IncidentResponseDto {
   cancellationReason?: string | null;
   guestCancellationToken?: string | null;
   viewedAsDuplicateReporter?: boolean;
+  dispatchedUnits?: MyReportUnitDto[];
 }
 
 export interface PaginatedResultDto<T> {

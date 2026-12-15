@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   Keyboard,
   Alert,
   Linking,
+  AppState,
 } from 'react-native';
 import { ScreenContainer } from '../../components/layout/ScreenContainer';
 import { useTranslation } from 'react-i18next';
@@ -46,7 +47,7 @@ import { mobileTrackingHub, mobileIncidentHub, MobileHubEvents } from '../../ser
 import { staffDispatchService } from '../../services/staffDispatch.service';
 import { mediaService } from '../../services/media.service';
 import { storage } from '../../services/storage';
-import { useFocusEffect, useRoute, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useRoute, useNavigation, useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocationStore } from '../../store/useLocationStore';
 import { useAppStore } from '../../store/useAppStore';
@@ -54,11 +55,22 @@ import { useProfileStore } from '../../store/useProfileStore';
 import { IncidentResponseDto } from '../../types/incident';
 import { requireSosAuth } from '../../utils/sosAuth';
 import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
+import {
+  formatCitizenAreaAlert,
+  getActiveTrackingUnits,
+  hasActiveTrafficJamNear,
+  isConfirmedDuplicateIncident,
+  pickHighlightTrackingUnit,
+  resolveAggregateDispatchStatus,
+} from '../../utils/citizenTracking';
 
 export const SafetyMapScreen: React.FC = () => {
   const { t, i18n } = useTranslation();
   const currentLang = i18n.language?.startsWith('vi') ? 'vi' : 'en';
   const navigation = useNavigation<any>();
+  const isFocused = useIsFocused();
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
   const mapRef = useRef<MapboxViewRef>(null);
   const route = useRoute<any>();
   const insets = useSafeAreaInsets();
@@ -137,12 +149,15 @@ export const SafetyMapScreen: React.FC = () => {
     etaMinutes: number;
     distanceKm?: number;
     isApproximate?: boolean;
+    activeUnitsCount?: number;
+    isDuplicateView?: boolean;
   } | null>(null);
   const [pendingIncident, setPendingIncident] = useState<{
     incidentId: string;
     incidentCode?: string;
     title?: string;
     status: string;
+    isDuplicateView?: boolean;
   } | null>(null);
   const [supplementIncidentId, setSupplementIncidentId] = useState<string | null>(null);
 
@@ -153,6 +168,37 @@ export const SafetyMapScreen: React.FC = () => {
   const [isGeocoding, setIsGeocoding] = useState(false);
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastCenteredIncidentIdRef = useRef<string | null>(null);
+  const isLoadingMapDataRef = useRef(false);
+  const pinRequestIdRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const isTriggeringSosRef = useRef(false);
+  const lastStateSigRef = useRef({
+    trackedIds: '',
+    markers: '',
+    routes: '',
+    eta: '',
+    pending: '',
+    serviceArea: '',
+  });
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Immediately close SOS modals if user logs out while an async check is in flight
+  useEffect(() => {
+    if (!isAuthenticated) {
+      isTriggeringSosRef.current = false;
+      setIsSosCameraVisible(false);
+      setIsSosConfirmModalVisible(false);
+      setIsSosSuccessModalVisible(false);
+      setOutOfAreaInfo({ visible: false });
+      setPendingSosAsset(null);
+      setPendingSosAudio(null);
+    }
+  }, [isAuthenticated]);
 
   // Reset centered incident tracker when tracking target changes
   useEffect(() => {
@@ -167,7 +213,10 @@ export const SafetyMapScreen: React.FC = () => {
   }, [currentAddress]);
 
   // Load real user GPS & real incidents, rescue units, stations from backend
-  const loadMapData = async (isSilent = false, overrideTrackingId?: string | null) => {
+  const loadMapData = async (isSilent = false, overrideTrackingId?: string | null, forceCitizenMap = false) => {
+    // Coalesce overlapping background polls (timer + focus + SignalR burst)
+    if (isLoadingMapDataRef.current && isSilent) return;
+    isLoadingMapDataRef.current = true;
     if (!isSilent) setIsRefreshing(true);
     const activeTrackingTargetId =
       overrideTrackingId !== undefined ? (overrideTrackingId || undefined) : trackingIncidentId;
@@ -193,9 +242,10 @@ export const SafetyMapScreen: React.FC = () => {
         aiClassification?: { eventType?: string | null; incidentType?: string | null } | null;
         mediaUrls?: string[];
         mediaItems?: Array<{ mediaUrl: string; mediaType?: string }>;
+        isDuplicateView?: boolean;
       }> = [];
 
-      // Helper: check completed or cancelled status
+      // Helper: check completed or cancelled status (không loại Linked: báo cáo tự gom chưa xác nhận vẫn là báo cáo đang chờ của chính người dân)
       const cancelledIds = (await storage.getItem<string[]>('CANCELLED_INCIDENT_IDS')) || [];
       const isCompletedOrCancelled = (id?: string, s?: any) => {
         if (id && cancelledIds.includes(id)) return true;
@@ -209,10 +259,8 @@ export const SafetyMapScreen: React.FC = () => {
           str.includes('declin') ||
           str.includes('revok') ||
           str.includes('hủy') ||
-          str.includes('link') ||
           str === '6' || // IncidentStatus.Completed
-          str === '7' || // IncidentStatus.Cancelled
-          str === '9'    // IncidentStatus.Linked
+          str === '7'    // IncidentStatus.Cancelled
         );
       };
 
@@ -269,15 +317,17 @@ export const SafetyMapScreen: React.FC = () => {
                 };
               });
 
-              // Thêm cả sự cố gốc của các báo cáo đã gom/xác nhận trùng nếu còn hoạt động (hỗ trợ xem 2+ SOS cùng lúc)
+              // Chỉ thêm sự cố gốc sau khi Operator đã xác nhận trùng (Cancelled + Duplicate) để khớp quyền BE, tránh 403 khi mới tự gom (Linked)
               const existingIds = new Set(incidentList.map((x) => x.id));
               for (const i of res.items as any[]) {
                 const parentId = i.linkedToIncidentId;
                 const parentClosed = isCompletedOrCancelled(parentId, i.linkedToIncidentStatus);
-                const isDupLink =
-                  i.status === 'Linked' ||
-                  (i.status === 'Cancelled' && /trùng|duplicate/i.test(i.cancellationReason || ''));
-                if (parentId && isDupLink && !parentClosed && !existingIds.has(parentId)) {
+                if (
+                  parentId &&
+                  isConfirmedDuplicateIncident(i.status, i.cancellationReason, parentId) &&
+                  !parentClosed &&
+                  !existingIds.has(parentId)
+                ) {
                   existingIds.add(parentId);
                   incidentList.push({
                     id: parentId,
@@ -286,41 +336,24 @@ export const SafetyMapScreen: React.FC = () => {
                     locationAddress: i.linkedToIncidentAddress || i.locationAddress,
                     status: i.linkedToIncidentStatus || 'Verified',
                     reportedEventType: i.reportedEventType,
-                    mediaUrls: i.mediaUrls,
+                    isDuplicateView: true,
                   });
                 }
               }
 
-              // Sync local storage: remove items deleted on server
+              // Sync local storage: chỉ ghi lại khi có thay đổi để tránh I/O AsyncStorage mỗi chu kỳ poll
               const activeServerIds = new Set(res.items.map((i: any) => i.id));
               const updatedCache = localCachedIncidents.filter((c: any) => activeServerIds.has(c.id));
-              await storage.setItem('MY_REPORTED_INCIDENTS_CACHE', updatedCache);
+              if (updatedCache.length !== localCachedIncidents.length) {
+                await storage.setItem('MY_REPORTED_INCIDENTS_CACHE', updatedCache);
+              }
             }
           } catch {
             // ignore
           }
         } else {
-          // Guest mode: only load non-cancelled cached items
-          for (const cached of localCachedIncidents) {
-            if (!isCompletedOrCancelled(cached.id, cached.status)) {
-              incidentList.push({
-                id: cached.id,
-                code: cached.code,
-                title: cached.title,
-                description: cached.description,
-                locationAddress: cached.locationAddress,
-                latitude: cached.latitude,
-                longitude: cached.longitude,
-                severity: cached.severity,
-                status: cached.status,
-                eventType: cached.eventType,
-                reportedEventType: cached.reportedEventType,
-                aiClassification: cached.aiClassification,
-                mediaUrls: cached.mediaUrls,
-                mediaItems: cached.mediaItems,
-              });
-            }
-          }
+          // Chưa đăng nhập: không hiển thị báo cáo cũ lưu tạm trên thiết bị
+          incidentList = [];
         }
       }
 
@@ -329,14 +362,20 @@ export const SafetyMapScreen: React.FC = () => {
       // If a specific incident was requested from MyReports, prioritize it first (nếu vẫn còn active)
       if (activeTrackingTargetId) {
         if (isCompletedOrCancelled(activeTrackingTargetId)) {
-          navigation.setParams({ trackingIncidentId: undefined });
+          navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
         } else {
           const matchIdx = activeIncidents.findIndex((i) => i.id === activeTrackingTargetId);
           if (matchIdx > 0) {
             const [targeted] = activeIncidents.splice(matchIdx, 1);
+            if (isViewingDuplicateHistory) targeted.isDuplicateView = true;
             activeIncidents.unshift(targeted);
+          } else if (matchIdx === 0 && isViewingDuplicateHistory) {
+            activeIncidents[0].isDuplicateView = true;
           } else if (matchIdx === -1) {
-            activeIncidents.unshift({ id: activeTrackingTargetId } as any);
+            activeIncidents.unshift({
+              id: activeTrackingTargetId,
+              isDuplicateView: isViewingDuplicateHistory,
+            } as any);
           }
         }
       }
@@ -357,19 +396,35 @@ export const SafetyMapScreen: React.FC = () => {
         etaMinutes: number;
         distanceKm?: number;
         isApproximate?: boolean;
+        activeUnitsCount?: number;
+        isDuplicateView?: boolean;
       } | null = null;
       let pendingIncidentInfo: {
         incidentId: string;
         incidentCode?: string;
         title?: string;
         status: string;
+        isDuplicateView?: boolean;
       } | null = null;
 
-      for (let incIdx = 0; incIdx < Math.min(activeIncidents.length, 6); incIdx++) {
-        const inc = activeIncidents[incIdx];
+      const trackingTargets = activeIncidents.slice(0, 6);
+      const trackingResults = await Promise.all(
+        trackingTargets.map((inc) =>
+          inc.status === 'Linked'
+            ? Promise.resolve({ ok: false as const, data: null, status: 0 })
+            : incidentService
+                .getTracking(inc.id)
+                .then((data) => ({ ok: true as const, data, status: 200 }))
+                .catch((err: any) => ({ ok: false as const, data: null, status: err?.response?.status ?? 0 }))
+        )
+      );
+
+      for (let incIdx = 0; incIdx < trackingTargets.length; incIdx++) {
+        const inc = trackingTargets[incIdx];
         const routeColor = ROUTE_COLORS[incIdx % ROUTE_COLORS.length];
-        try {
-          const tracking = await incidentService.getTracking(inc.id);
+        const trackingRes = trackingResults[incIdx];
+        if (trackingRes.ok) {
+          const tracking = trackingRes.data;
           if (tracking) {
             if (isCompletedOrCancelled(inc.id, tracking.incidentStatus)) {
               inc.status = 'Cancelled';
@@ -383,8 +438,10 @@ export const SafetyMapScreen: React.FC = () => {
             if (tracking.incidentCode && !inc.code) {
               inc.code = tracking.incidentCode;
             }
-            if (tracking.dispatchStatus) {
-              (inc as any)._dispatchStage = tracking.dispatchStatus;
+            const activeUnits = getActiveTrackingUnits(tracking);
+            const aggregateDispatchStatus = resolveAggregateDispatchStatus(tracking);
+            if (aggregateDispatchStatus) {
+              (inc as any)._dispatchStage = aggregateDispatchStatus;
             }
             if ((!inc.latitude || !inc.longitude) && tracking.incidentLat && tracking.incidentLng) {
               inc.latitude = tracking.incidentLat;
@@ -393,37 +450,6 @@ export const SafetyMapScreen: React.FC = () => {
             if (tracking.incidentTitle && !inc.title) {
               inc.title = tracking.incidentTitle;
             }
-
-            const rawUnits =
-              Array.isArray(tracking.units) && tracking.units.length > 0
-                ? tracking.units
-                : tracking.rescueUnitId || (tracking.vehicleLat && tracking.vehicleLng && tracking.plateNumber)
-                  ? [
-                      {
-                        assignmentId: `primary-${inc.id}`,
-                        rescueUnitId: tracking.rescueUnitId || `veh-${inc.id}`,
-                        plateNumber: tracking.plateNumber,
-                        unitTypeName: tracking.unitTypeName,
-                        stationName: tracking.stationName,
-                        stationPhoneNumber: tracking.stationPhoneNumber,
-                        vehicleLat: tracking.vehicleLat || 0,
-                        vehicleLng: tracking.vehicleLng || 0,
-                        routeTrajectory: tracking.routeTrajectory || [],
-                        isApproximateRoute: tracking.isApproximateRoute,
-                        distanceKm: tracking.distanceKm || 0,
-                        estimatedArrivalMinutes: tracking.estimatedArrivalMinutes || 5,
-                        dispatchStatus: tracking.dispatchStatus,
-                      },
-                    ]
-                  : [];
-
-            const activeUnits = rawUnits.filter(
-              (u) =>
-                u.dispatchStatus &&
-                u.dispatchStatus !== 'PendingDispatch' &&
-                u.dispatchStatus !== 'Cancelled' &&
-                u.dispatchStatus !== 'Completed'
-            );
 
             const isDispatched =
               inc.status === 'Dispatched' || inc.status === 'InProgress' || activeUnits.length > 0;
@@ -544,23 +570,25 @@ export const SafetyMapScreen: React.FC = () => {
                 }
               }
 
-              const primaryUnit = activeUnits[0];
+              const highlightUnit = pickHighlightTrackingUnit(activeUnits) || activeUnits[0];
               if (!latestEtaInfo || inc.id === activeTrackingTargetId) {
                 latestEtaInfo = {
                   incidentId: inc.id,
                   incidentCode: tracking.incidentCode || inc.code,
                   incidentTitle: inc.title || tracking.incidentTitle,
-                  rescueUnitId: primaryUnit.rescueUnitId || tracking.rescueUnitId,
-                  plateNumber: primaryUnit.plateNumber || tracking.plateNumber,
-                  unitTypeName: primaryUnit.unitTypeName || tracking.unitTypeName,
-                  stationName: primaryUnit.stationName || tracking.stationName,
-                  status: primaryUnit.dispatchStatus || tracking.dispatchStatus,
+                  rescueUnitId: highlightUnit.rescueUnitId || tracking.rescueUnitId,
+                  plateNumber: highlightUnit.plateNumber || tracking.plateNumber,
+                  unitTypeName: highlightUnit.unitTypeName || tracking.unitTypeName,
+                  stationName: highlightUnit.stationName || tracking.stationName,
+                  status: highlightUnit.dispatchStatus || aggregateDispatchStatus || tracking.dispatchStatus,
                   etaMinutes:
-                    primaryUnit.dispatchStatus === 'OnScene'
+                    highlightUnit.dispatchStatus === 'OnScene'
                       ? 0
-                      : primaryUnit.estimatedArrivalMinutes || tracking.estimatedArrivalMinutes || 5,
-                  distanceKm: primaryUnit.distanceKm ?? tracking.distanceKm,
-                  isApproximate: Boolean(primaryUnit.isApproximateRoute ?? tracking.isApproximateRoute),
+                      : highlightUnit.estimatedArrivalMinutes || tracking.estimatedArrivalMinutes || 5,
+                  distanceKm: highlightUnit.distanceKm ?? tracking.distanceKm,
+                  isApproximate: Boolean(highlightUnit.isApproximateRoute ?? tracking.isApproximateRoute),
+                  activeUnitsCount: activeUnits.length,
+                  isDuplicateView: Boolean(inc.isDuplicateView),
                 };
               }
             } else if (!pendingIncidentInfo && user?.role !== 'staff' && inc.status) {
@@ -569,10 +597,16 @@ export const SafetyMapScreen: React.FC = () => {
                 incidentCode: inc.code || tracking.incidentCode,
                 title: inc.title || tracking.incidentTitle || inc.code || tracking.incidentCode,
                 status: String(inc.status),
+                isDuplicateView: Boolean(inc.isDuplicateView),
               };
             }
           }
-        } catch {
+        } else if (trackingRes.status === 403 || trackingRes.status === 404) {
+          inc.status = 'Cancelled';
+          if (inc.id === activeTrackingTargetId) {
+            navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
+          }
+        } else {
           if (
             !pendingIncidentInfo &&
             user?.role !== 'staff' &&
@@ -584,66 +618,86 @@ export const SafetyMapScreen: React.FC = () => {
               incidentCode: inc.code,
               title: inc.title || inc.code,
               status: String(inc.status),
+              isDuplicateView: Boolean(inc.isDuplicateView),
             };
           }
         }
       }
 
-      // Backfill coordinates, photo, code, status & eventType from detail API when missing
+      // Backfill coordinates, photo, code, status & eventType in parallel when missing
       const isKnownEv = (v: any) => Boolean(v && v !== 'None' && v !== 'Unknown' && v !== 0);
-      for (const inc of activeIncidents) {
+      const isNonAudioMedia = (m: { mediaUrl?: string | null; mediaType?: any }) => {
+        const lower = (m?.mediaUrl || '').toLowerCase().split('?')[0];
+        return (
+          Boolean(lower) &&
+          String(m?.mediaType) !== 'Audio' &&
+          m?.mediaType !== 2 &&
+          !lower.includes('/emergency_dispatch/audio/') &&
+          !lower.includes('/video/authenticated/') &&
+          !/\.(mp3|wav|m4a|webm|ogg|aac|opus)$/i.test(lower)
+        );
+      };
+      const needDetailIncidents = activeIncidents.filter((inc) => {
         const hasEventType =
           isKnownEv(inc.aiClassification?.eventType) ||
           isKnownEv((inc.aiClassification as any)?.incidentType) ||
           isKnownEv(inc.eventType) ||
           isKnownEv(inc.reportedEventType);
-        const isNonAudioMedia = (m: { mediaUrl?: string | null; mediaType?: any }) => {
-          const lower = (m?.mediaUrl || '').toLowerCase().split('?')[0];
-          return (
-            Boolean(lower) &&
-            String(m?.mediaType) !== 'Audio' &&
-            m?.mediaType !== 2 &&
-            !lower.includes('/emergency_dispatch/audio/') &&
-            !lower.includes('/video/authenticated/') &&
-            !/\.(mp3|wav|m4a|webm|ogg|aac|opus)$/i.test(lower)
-          );
-        };
         const hasPhoto = Boolean(
           inc.mediaItems?.some(isNonAudioMedia) ||
           inc.mediaUrls?.some((u) => isNonAudioMedia({ mediaUrl: u }))
         );
-        if (!inc.latitude || !inc.longitude || !hasEventType || !inc.code || !hasPhoto) {
-          try {
-            const detail = await incidentService.getIncidentById(inc.id);
-            if (isCompletedOrCancelled(inc.id, detail?.status)) {
-              inc.status = 'Cancelled';
-              if (inc.id === activeTrackingTargetId) {
-                navigation.setParams({ trackingIncidentId: undefined });
+        return !inc.latitude || !inc.longitude || !hasEventType || !inc.code || (!inc.isDuplicateView && !hasPhoto);
+      });
+      if (needDetailIncidents.length > 0) {
+        await Promise.all(
+          needDetailIncidents.map(async (inc) => {
+            try {
+              const detail = await incidentService.getIncidentById(inc.id);
+              if (isCompletedOrCancelled(inc.id, detail?.status)) {
+                inc.status = 'Cancelled';
+                if (inc.id === activeTrackingTargetId) {
+                  navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
+                }
+                return;
               }
-              continue;
+              if (detail?.viewedAsDuplicateReporter) inc.isDuplicateView = true;
+              if (detail?.status) inc.status = detail.status;
+              if (detail?.latitude && detail?.longitude) {
+                inc.latitude = detail.latitude;
+                inc.longitude = detail.longitude;
+              }
+              if (detail?.eventType) inc.eventType = detail.eventType;
+              if ((detail as any)?.reportedEventType) inc.reportedEventType = (detail as any).reportedEventType;
+              if (detail?.aiClassification) inc.aiClassification = detail.aiClassification;
+              if (detail?.code) inc.code = detail.code;
+              if (detail?.mediaItems) inc.mediaItems = detail.mediaItems;
+              if (detail?.severity) inc.severity = detail.severity;
+              if (detail?.title) inc.title = detail.title;
+              if (detail?.description) inc.description = detail.description;
+            } catch (err: any) {
+              if (err?.response?.status === 404 || err?.response?.status === 403) {
+                inc.status = 'Cancelled';
+                if (inc.id === activeTrackingTargetId) {
+                  navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
+                }
+              }
             }
-            if (detail?.status) inc.status = detail.status;
-            if (detail?.latitude && detail?.longitude) {
-              inc.latitude = detail.latitude;
-              inc.longitude = detail.longitude;
-            }
-            if (detail?.eventType) inc.eventType = detail.eventType;
-            if ((detail as any)?.reportedEventType) inc.reportedEventType = (detail as any).reportedEventType;
-            if (detail?.aiClassification) inc.aiClassification = detail.aiClassification;
-            if (detail?.code) inc.code = detail.code;
-            if (detail?.mediaItems) inc.mediaItems = detail.mediaItems;
-            if (detail?.severity) inc.severity = detail.severity;
-            if (detail?.title) inc.title = detail.title;
-            if (detail?.description) inc.description = detail.description;
-          } catch (err: any) {
-            if (err?.response?.status === 404) {
-              inc.status = 'Cancelled';
-            }
-          }
-        }
+          })
+        );
       }
 
       activeIncidents = activeIncidents.filter((inc) => !isCompletedOrCancelled(inc.id, inc.status));
+
+      // Đồng bộ lại cờ isDuplicateView cho thẻ ETA nếu detail BE trả viewedAsDuplicateReporter
+      if (latestEtaInfo) {
+        const matchedEta = activeIncidents.find((x) => x.id === latestEtaInfo!.incidentId);
+        if (!matchedEta) {
+          latestEtaInfo = null;
+        } else if (matchedEta.isDuplicateView) {
+          latestEtaInfo.isDuplicateView = true;
+        }
+      }
 
       // Đồng bộ lại trạng thái mới nhất (hoặc xóa nếu đã hoàn thành/hủy sau khi backfill detail)
       if (pendingIncidentInfo) {
@@ -656,22 +710,29 @@ export const SafetyMapScreen: React.FC = () => {
             incidentCode: matched.code || pendingIncidentInfo.incidentCode,
             title: matched.title || matched.code || pendingIncidentInfo.title,
             status: String(matched.status),
+            isDuplicateView: Boolean(matched.isDuplicateView || pendingIncidentInfo.isDuplicateView),
           };
         }
       }
 
       const isCitizenRole = isAuthenticated && user?.role !== 'staff';
 
-      // 4. Load public rescue units, stations, service area, and public citizen incidents
-      const [rescueUnitsRes, stationsRes, serviceAreaRes, citizenMapRes] = await Promise.allSettled([
-        incidentService.getRescueUnits(),
-        incidentService.getStations(),
-        incidentService.getServiceArea(),
-        isCitizenRole ? incidentService.getCitizenMapIncidents() : Promise.resolve([]),
+      // 4. Load stations (cached 5m), service area (cached 60s), citizen public incidents (cached 25s) & active traffic jams (cached 15s),
+      // và chỉ gọi /rescue-units cho Staff (Citizen nhận 403 từ BE, đã lấy xe từ getTracking)
+      const [rescueUnitsRes, stationsRes, serviceAreaRes, citizenMapRes, trafficHotspotsRes] = await Promise.allSettled([
+        isCitizenRole ? Promise.resolve([]) : incidentService.getRescueUnits(),
+        incidentService.getStations(!isSilent),
+        incidentService.getServiceArea(!isSilent),
+        isCitizenRole ? incidentService.getCitizenMapIncidents(1, 200, !isSilent || forceCitizenMap) : Promise.resolve([]),
+        isCitizenRole ? incidentService.getActiveTrafficHotspots(!isSilent || forceCitizenMap) : Promise.resolve([]),
       ]);
 
       if (serviceAreaRes.status === 'fulfilled' && serviceAreaRes.value) {
-        setServiceArea(serviceAreaRes.value);
+        const saSig = JSON.stringify(serviceAreaRes.value);
+        if (lastStateSigRef.current.serviceArea !== saSig) {
+          lastStateSigRef.current.serviceArea = saSig;
+          setServiceArea(serviceAreaRes.value);
+        }
       }
 
       const stationList = stationsRes.status === 'fulfilled' ? stationsRes.value || [] : [];
@@ -742,6 +803,7 @@ export const SafetyMapScreen: React.FC = () => {
             Pending: 'PENDING',
             AiProcessing: 'PENDING',
             AiProcessed: 'PENDING',
+            Linked: 'PENDING',
             Verified: 'VERIFIED',
             Dispatched: 'DISPATCHED',
             Escalated: 'DISPATCHED',
@@ -753,6 +815,7 @@ export const SafetyMapScreen: React.FC = () => {
             Pending: 'CHỜ TIẾP NHẬN',
             AiProcessing: 'CHỜ TIẾP NHẬN',
             AiProcessed: 'CHỜ TIẾP NHẬN',
+            Linked: 'CHỜ TIẾP NHẬN',
             Verified: 'ĐÃ TIẾP NHẬN',
             Dispatched: 'ĐÃ ĐIỀU PHỐI',
             Escalated: 'ĐÃ ĐIỀU PHỐI',
@@ -840,6 +903,7 @@ export const SafetyMapScreen: React.FC = () => {
 
       const ownIncidentIds = new Set(activeIncidents.map((i) => i.id));
       const publicIncidentList = citizenMapRes.status === 'fulfilled' ? citizenMapRes.value || [] : [];
+      const activeTrafficHotspots = trafficHotspotsRes.status === 'fulfilled' ? trafficHotspotsRes.value || [] : [];
       const publicIncidentMarkers: MapMarkerItem[] = publicIncidentList
         .filter(
           (item) =>
@@ -848,42 +912,64 @@ export const SafetyMapScreen: React.FC = () => {
             typeof item.longitude === 'number'
         )
         .map((item) => {
-          const ev: any = item.eventType;
-          const pCat =
-            ev === 'TrafficAccident' || ev === 2
-              ? 'accident'
-              : ev === 'FireExplosion' || ev === 1
-                ? 'fire'
-                : ev && ev !== 'None' && ev !== 'Unknown' && ev !== 0
-                  ? 'other'
-                  : 'unknown';
-          const rawMsg = item.message || item.area || '';
-          const areaClean = item.area || rawMsg.replace(/^(?:An incident has been reported at|Có sự cố tại)\s+/i, '').replace(/\.$/, '');
-          const displayMsg =
-            currentLang === 'en'
-              ? (/^Có sự cố tại /i.test(rawMsg) ? `An incident has been reported at ${areaClean}.` : (rawMsg || 'Public incident alert'))
-              : (/^An incident has been reported at /i.test(rawMsg) ? `Có sự cố tại ${areaClean}.` : (rawMsg || 'Cảnh báo sự cố'));
+          const hasTrafficJam = hasActiveTrafficJamNear(item, activeTrafficHotspots);
+          const formatted = formatCitizenAreaAlert({
+            eventType: item.eventType,
+            area: item.area,
+            rawMessage: item.message,
+            lang: currentLang,
+            hasTrafficJam,
+          });
+          const displayLocation = formatted.area || item.area || formatted.headline;
           return {
             id: item.id,
-            title: displayMsg,
-            description: `📍 ${item.area}`,
+            title: `📍 ${displayLocation}`,
+            description: '',
+            hasTrafficJam,
+            trafficWarning: formatted.mapTrafficNote ? `⚠️ ${formatted.mapTrafficNote}` : undefined,
             latitude: item.latitude,
             longitude: item.longitude,
             type: 'public_incident',
-            category: pCat,
+            category: formatted.category,
             severity: item.severity,
             status: item.status,
           };
         });
 
       hasActiveTrackingRef.current = Boolean(latestEtaInfo);
-      setTrackedIncidentIds(activeIncidents.map((x) => x.id));
-      setMarkers([...stationMarkers, ...unitMarkers, ...incidentMarkers, ...publicIncidentMarkers]);
-      setRoutePaths(calculatedRoutes);
-      setRouteCoordinates(calculatedRoutes[0]?.coordinates || []);
-      setIsApproximateRoute(Boolean(calculatedRoutes[0]?.isApproximate));
-      setActiveTrackingEta(latestEtaInfo);
-      setPendingIncident(pendingIncidentInfo);
+      const nextTrackedIds = activeIncidents.map((x) => x.id);
+      const trackedIdsSig = nextTrackedIds.join(',');
+      if (lastStateSigRef.current.trackedIds !== trackedIdsSig) {
+        lastStateSigRef.current.trackedIds = trackedIdsSig;
+        setTrackedIncidentIds(nextTrackedIds);
+      }
+
+      const nextMarkers = [...stationMarkers, ...unitMarkers, ...incidentMarkers, ...publicIncidentMarkers];
+      const markersSig = JSON.stringify(nextMarkers);
+      if (lastStateSigRef.current.markers !== markersSig) {
+        lastStateSigRef.current.markers = markersSig;
+        setMarkers(nextMarkers);
+      }
+
+      const routesSig = JSON.stringify(calculatedRoutes);
+      if (lastStateSigRef.current.routes !== routesSig) {
+        lastStateSigRef.current.routes = routesSig;
+        setRoutePaths(calculatedRoutes);
+        setRouteCoordinates(calculatedRoutes[0]?.coordinates || []);
+        setIsApproximateRoute(Boolean(calculatedRoutes[0]?.isApproximate));
+      }
+
+      const etaSig = JSON.stringify(latestEtaInfo);
+      if (lastStateSigRef.current.eta !== etaSig) {
+        lastStateSigRef.current.eta = etaSig;
+        setActiveTrackingEta(latestEtaInfo);
+      }
+
+      const pendingSig = JSON.stringify(pendingIncidentInfo);
+      if (lastStateSigRef.current.pending !== pendingSig) {
+        lastStateSigRef.current.pending = pendingSig;
+        setPendingIncident(pendingIncidentInfo);
+      }
 
       // Tự bay đến sự cố/xe mới 1 lần cho mỗi mã sự cố; không tự kéo lại khi đang zoom
       const primaryFocusId = activeTrackingTargetId || incidentMarkers[0]?.id || null;
@@ -912,34 +998,38 @@ export const SafetyMapScreen: React.FC = () => {
     } catch {
       // Keep defaults
     } finally {
+      isLoadingMapDataRef.current = false;
       if (!isSilent) setIsRefreshing(false);
     }
   };
 
-  // Periodic background refresh (3s when tracking live incident, 8s otherwise) — không restart timer khi activeTrackingEta đổi
+  // Periodic refresh chỉ chạy khi tab Bản đồ đang mở và app ở foreground (4s lúc có xe cứu hộ, 10s lúc bình thường)
   useEffect(() => {
+    if (!isFocused) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const scheduleNext = () => {
       if (!alive) return;
-      const intervalMs = trackingIncidentId || hasActiveTrackingRef.current ? 3000 : 8000;
+      const intervalMs = trackingIncidentId || hasActiveTrackingRef.current ? 4000 : 10000;
       timer = setTimeout(async () => {
-        await loadMapData(true);
+        if (alive && isFocusedRef.current && AppState.currentState === 'active') {
+          await loadMapData(true);
+        }
         scheduleNext();
       }, intervalMs);
     };
-    loadMapData(false).then(scheduleNext);
+    loadMapData(lastStateSigRef.current.markers !== '').then(scheduleNext);
+    const appSub = AppState.addEventListener('change', (st) => {
+      if (st === 'active' && alive && isFocusedRef.current) {
+        loadMapData(true);
+      }
+    });
     return () => {
       alive = false;
       if (timer) clearTimeout(timer);
+      appSub.remove();
     };
-  }, [isAuthenticated, user?.role, trackingIncidentId, currentLang]);
-
-  useFocusEffect(
-    React.useCallback(() => {
-      loadMapData(true);
-    }, [isAuthenticated, user?.role, trackingIncidentId, currentLang])
-  );
+  }, [isFocused, isAuthenticated, user?.role, trackingIncidentId, currentLang]);
 
   // SignalR WebSocket real-time vehicle movement for ALL active/tracked citizen incidents
   const subIncidentIds = Array.from(
@@ -1025,17 +1115,19 @@ export const SafetyMapScreen: React.FC = () => {
       );
     });
 
-    const unsubAssign = mobileIncidentHub.on(MobileHubEvents.ReceiveAssignmentStatus, (evt: any) => {
-      const nextStatus = String(evt?.status || evt?.Status || '').toLowerCase();
-      if (nextStatus === 'completed' || nextStatus === 'cancelled') {
-        setActiveTrackingEta(null);
-      }
+    const unsubAssign = mobileIncidentHub.on(MobileHubEvents.ReceiveAssignmentStatus, () => {
+      // Không xóa sớm activeTrackingEta khi 1 đội hoàn tất/hủy — loadMapData sẽ chuyển mượt sang đội còn lại hoặc ẩn khi hết xe
       loadMapData(true);
     });
     const unsubIncStatus = mobileIncidentHub.on(MobileHubEvents.ReceiveIncidentStatus, (evt: any) => {
       const nextStatus = String(evt?.status || evt?.Status || '').toLowerCase();
-      if (trackingIncidentId && (nextStatus === 'completed' || nextStatus === 'cancelled')) {
-        navigation.setParams({ trackingIncidentId: undefined });
+      const evtId = String(evt?.id || evt?.Id || evt?.incidentId || evt?.IncidentId || '').toLowerCase();
+      if (
+        trackingIncidentId &&
+        (nextStatus === 'completed' || nextStatus === 'cancelled') &&
+        (!evtId || evtId === String(trackingIncidentId).toLowerCase())
+      ) {
+        navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
       }
       loadMapData(true);
     });
@@ -1079,7 +1171,9 @@ export const SafetyMapScreen: React.FC = () => {
       const rev = evt?.revision;
       if (rev && rev === lastCitizenMapRevisionRef.current) return;
       lastCitizenMapRevisionRef.current = rev || null;
-      loadMapData(true);
+      if (isFocusedRef.current) {
+        loadMapData(true, undefined, true);
+      }
     });
     const unsubSettingsChanged = mobileIncidentHub.on(MobileHubEvents.ReceiveSettingsChanged, (evt: any) => {
       const key = String(evt?.key ?? '').toLowerCase();
@@ -1112,7 +1206,7 @@ export const SafetyMapScreen: React.FC = () => {
         loadMapData(true);
         return;
       }
-      loadMapData(true).then(() => {
+      loadMapData(true, undefined, true).then(() => {
         if (cancelled) return;
         mapRef.current?.flyTo(item.latitude, item.longitude, 15);
         setTimeout(() => mapRef.current?.openMarkerPopup?.(item.id), 350);
@@ -1155,9 +1249,20 @@ export const SafetyMapScreen: React.FC = () => {
   };
 
   const handleSelectSuggestion = async (item: { name: string; latitude: number; longitude: number }) => {
+    const reqId = ++pinRequestIdRef.current;
     setSuggestions([]);
     setSearchQuery(item.name);
+    setPickedLocation({
+      latitude: item.latitude,
+      longitude: item.longitude,
+      address: item.name,
+    });
+    setLocation(item.latitude, item.longitude, item.name, true);
+    mapRef.current?.flyTo(item.latitude, item.longitude, 16);
+    Keyboard.dismiss();
+
     const areaCheck = await incidentService.checkOutsideServiceArea(item.latitude, item.longitude);
+    if (pinRequestIdRef.current !== reqId) return;
     setPickedLocation({
       latitude: item.latitude,
       longitude: item.longitude,
@@ -1165,9 +1270,6 @@ export const SafetyMapScreen: React.FC = () => {
       isOutside: areaCheck.isOutside,
       distanceOutsideKm: areaCheck.distanceOutsideKm,
     });
-    setLocation(item.latitude, item.longitude, item.name, true);
-    mapRef.current?.flyTo(item.latitude, item.longitude, 16);
-    Keyboard.dismiss();
   };
 
   const handleSearchSubmit = async () => {
@@ -1228,7 +1330,7 @@ export const SafetyMapScreen: React.FC = () => {
     }
   };
 
-  // Map tap handler: deselect SOS route if one is focused, else pick fixed location
+  // Map tap handler: deselect SOS route if one is focused, else drop pin immediately & resolve address in parallel
   const handleMapPress = async (coords: { latitude: number; longitude: number }) => {
     if (selectedSosId) {
       setSelectedSosId(null);
@@ -1236,12 +1338,26 @@ export const SafetyMapScreen: React.FC = () => {
     }
     setSuggestions([]);
     Keyboard.dismiss();
-    setIsGeocoding(true);
-    try {
-      const addr = await mapboxService.reverseGeocode(coords.latitude, coords.longitude);
-      const displayAddress = addr || `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
-      const areaCheck = await incidentService.checkOutsideServiceArea(coords.latitude, coords.longitude);
 
+    const reqId = ++pinRequestIdRef.current;
+    const resolvingLabel = currentLang === 'en' ? 'Resolving address...' : 'Đang xác định địa chỉ...';
+    const fallbackCoords = `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
+    // Drop pin immediately with clean loading text (never flash raw lat/lng in UI while resolving)
+    setPickedLocation({
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      address: resolvingLabel,
+    });
+    setIsGeocoding(true);
+
+    try {
+      const [addr, areaCheck] = await Promise.all([
+        mapboxService.reverseGeocode(coords.latitude, coords.longitude).catch(() => ''),
+        incidentService.checkOutsideServiceArea(coords.latitude, coords.longitude),
+      ]);
+      if (pinRequestIdRef.current !== reqId) return;
+
+      const displayAddress = addr || fallbackCoords;
       setPickedLocation({
         latitude: coords.latitude,
         longitude: coords.longitude,
@@ -1253,13 +1369,23 @@ export const SafetyMapScreen: React.FC = () => {
       setLocation(coords.latitude, coords.longitude, displayAddress, true);
       setSearchQuery(displayAddress);
     } catch {
-      // ignore
+      if (pinRequestIdRef.current === reqId) {
+        setPickedLocation({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          address: fallbackCoords,
+        });
+        setLocation(coords.latitude, coords.longitude, fallbackCoords, true);
+      }
     } finally {
-      setIsGeocoding(false);
+      if (pinRequestIdRef.current === reqId) {
+        setIsGeocoding(false);
+      }
     }
   };
 
   const handleRecenter = async () => {
+    ++pinRequestIdRef.current;
     setSuggestions([]);
     setPickedLocation(null);
     Keyboard.dismiss();
@@ -1273,13 +1399,14 @@ export const SafetyMapScreen: React.FC = () => {
   };
 
   const handleFullReload = async () => {
+    ++pinRequestIdRef.current;
     setIsRefreshing(true);
     setSuggestions([]);
     Keyboard.dismiss();
     try {
       // 1. Gỡ bỏ target theo dõi sự cố trùng nếu được truyền từ màn khác sang
-      if (trackingIncidentId) {
-        navigation.setParams({ trackingIncidentId: undefined });
+      if (trackingIncidentId || isViewingDuplicateHistory) {
+        navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
       }
 
       // 2. Reset vị trí về GPS thực của thiết bị
@@ -1342,7 +1469,7 @@ export const SafetyMapScreen: React.FC = () => {
         // ignore
       }
 
-      navigation.setParams({ trackingIncidentId: undefined });
+      navigation.setParams({ trackingIncidentId: undefined, asDuplicateReporter: undefined });
       setIsSosSuccessModalVisible(false);
       setActiveReportedIncident(null);
       setActiveTrackingEta(null);
@@ -1359,12 +1486,19 @@ export const SafetyMapScreen: React.FC = () => {
   };
 
   const handleSosAtPickedLocation = async () => {
+    if (isTriggeringSosRef.current || isSendingSos) return;
     if (!requireSosAuth(isAuthenticated, navigation as any, t)) return;
     const targetLat = pickedLocation?.latitude ?? userCoords.latitude;
     const targetLng = pickedLocation?.longitude ?? userCoords.longitude;
 
+    isTriggeringSosRef.current = true;
     try {
-      const areaCheck = await incidentService.checkOutsideServiceArea(targetLat, targetLng);
+      const [areaCheck, cooldownMs] = await Promise.all([
+        incidentService.checkOutsideServiceArea(targetLat, targetLng),
+        incidentService.getReportCooldownMs(),
+      ]);
+      if (!isMountedRef.current || !useAppStore.getState().isAuthenticated) return;
+
       if (areaCheck.isOutside) {
         setOutOfAreaInfo({
           visible: true,
@@ -1377,11 +1511,10 @@ export const SafetyMapScreen: React.FC = () => {
         return;
       }
 
-      // Check cooldown
-      const cooldownMs = await incidentService.getReportCooldownMs();
       if (cooldownMs > 0) {
         const cooldownKey = user?.id ? `LAST_SOS_REPORTED_AT_${user.id}` : 'LAST_SOS_REPORTED_AT';
         const last = await storage.getItem<number>(cooldownKey);
+        if (!isMountedRef.current || !useAppStore.getState().isAuthenticated) return;
         if (last && Date.now() - Number(last) < cooldownMs) {
           const remaining = Math.ceil((cooldownMs - (Date.now() - Number(last))) / 1000);
           const m = Math.floor(remaining / 60);
@@ -1399,7 +1532,11 @@ export const SafetyMapScreen: React.FC = () => {
 
       setIsSosCameraVisible(true);
     } catch {
-      setIsSosConfirmModalVisible(true);
+      if (isMountedRef.current && useAppStore.getState().isAuthenticated) {
+        setIsSosConfirmModalVisible(true);
+      }
+    } finally {
+      isTriggeringSosRef.current = false;
     }
   };
 
@@ -1457,10 +1594,8 @@ export const SafetyMapScreen: React.FC = () => {
       }
 
       const activeAudio = submittedAudio ?? pendingSosAudio;
-      const [uploadedPhotoUrl, uploadedAudio] = await Promise.all([
-        mediaService.uploadMedia(pendingSosAsset),
-        activeAudio?.uri ? mediaService.uploadAudioAttachment(activeAudio) : Promise.resolve(null),
-      ]);
+      // Tải ảnh bắt buộc trước để không chia băng thông upload trên mạng di động; audio tùy chọn tải sau
+      const uploadedPhotoUrl = await mediaService.uploadMedia(pendingSosAsset);
       if (!uploadedPhotoUrl) {
         throw new Error(
           currentLang === 'en'
@@ -1468,18 +1603,26 @@ export const SafetyMapScreen: React.FC = () => {
             : 'Không thể tải ảnh hiện trường bắt buộc lên hệ thống.'
         );
       }
+      const uploadedAudio = activeAudio?.uri
+        ? await mediaService.uploadAudioAttachment(activeAudio).catch((err) => {
+            console.warn('Optional SOS audio upload skipped:', err?.message);
+            return null;
+          })
+        : null;
       const mediaUrls: string[] = [uploadedPhotoUrl];
       const audioAttachments = uploadedAudio ? [uploadedAudio] : [];
 
       const rawPhone = (user?.phone || profile.phoneNumber || '').trim().replace(/[\s.-]/g, '');
       const validPhone = /^(0|\+84)[35789][0-9]{8}$/.test(rawPhone) ? rawPhone : undefined;
 
+      const resolvedAddr = await mapboxService.resolveReadableAddress(targetLat, targetLng, targetAddr);
+
       const created = await incidentService.createIncident({
         title: t('sos.emergency_sos_title', 'Báo động SOS Khẩn cấp'),
         description: (note.trim() || t('sos.default_description', 'Người dân chọn vị trí trên bản đồ báo SOS khẩn cấp.')).slice(0, 4000),
         latitude: targetLat,
         longitude: targetLng,
-        locationAddress: targetAddr,
+        locationAddress: resolvedAddr,
         reporterName: user?.name || profile.fullName || (currentLang === 'en' ? 'SOS Citizen' : 'Công dân SOS'),
         reporterPhone: validPhone,
         mediaUrls,
@@ -1508,6 +1651,31 @@ export const SafetyMapScreen: React.FC = () => {
       setIsSendingSos(false);
     }
   };
+
+  const mapStyleProp = useMemo(
+    () => (isFullscreenMap ? [styles.mapboxView, { borderRadius: 0 }] : styles.mapboxView),
+    [isFullscreenMap]
+  );
+
+  const handlePopupOpen = useCallback(
+    (markerId: string) => {
+      const m = markers.find((x) => x.id === markerId);
+      setSelectedSosId(m?.type === 'incident' ? markerId : null);
+    },
+    [markers]
+  );
+
+  const handlePopupClose = useCallback(() => {
+    setSelectedSosId(null);
+  }, []);
+
+  const visibleRoutes = useMemo(
+    () =>
+      selectedSosId && routePaths.some((r) => r.incidentId === selectedSosId)
+        ? routePaths.filter((r) => r.incidentId === selectedSosId)
+        : routePaths,
+    [selectedSosId, routePaths]
+  );
 
   return (
     <ScreenContainer
@@ -1604,24 +1772,17 @@ export const SafetyMapScreen: React.FC = () => {
           userLongitude={userCoords.longitude}
           markers={markers}
           routeCoordinates={routeCoordinates}
-          routes={
-            selectedSosId && routePaths.some((r) => r.incidentId === selectedSosId)
-              ? routePaths.filter((r) => r.incidentId === selectedSosId)
-              : routePaths
-          }
+          routes={visibleRoutes}
           isApproximateRoute={isApproximateRoute}
           serviceArea={serviceArea}
           pickedLocation={pickedLocation}
           language={currentLang}
           onMarkerPress={handleMarkerSelect}
           onMapPress={handleMapPress}
-          onPopupOpen={(markerId) => {
-            const m = markers.find((x) => x.id === markerId);
-            setSelectedSosId(m?.type === 'incident' ? markerId : null);
-          }}
-          onPopupClose={() => setSelectedSosId(null)}
+          onPopupOpen={handlePopupOpen}
+          onPopupClose={handlePopupClose}
           mapStyle={mapStyle}
-          style={[styles.mapboxView, isFullscreenMap && { borderRadius: 0 }]}
+          style={mapStyleProp}
         />
 
         {/* Floating KCN Service Area Badge (ẩn khi phóng to toàn màn hình) */}
@@ -1681,6 +1842,7 @@ export const SafetyMapScreen: React.FC = () => {
               <TouchableOpacity
                 style={styles.clearPickedBtn}
                 onPress={() => {
+                  ++pinRequestIdRef.current;
                   setPickedLocation(null);
                   resetToGps();
                   if (currentAddress) setSearchQuery(currentAddress);
@@ -1710,7 +1872,9 @@ export const SafetyMapScreen: React.FC = () => {
               style={styles.etaMainRow}
               activeOpacity={0.9}
               onPress={() => {
-                const v = markers.find((m) => m.type === 'rescue_unit');
+                const v =
+                  markers.find((m) => m.type === 'rescue_unit' && m.id === activeTrackingEta.rescueUnitId) ||
+                  markers.find((m) => m.type === 'rescue_unit');
                 if (v) {
                   mapRef.current?.flyTo(v.latitude, v.longitude, 16);
                   mapRef.current?.openMarkerPopup?.(v.id);
@@ -1729,7 +1893,13 @@ export const SafetyMapScreen: React.FC = () => {
                     {activeTrackingEta.plateNumber
                       ? (currentLang === 'en' ? `Unit ${activeTrackingEta.plateNumber}` : `Xe ${activeTrackingEta.plateNumber}`)
                       : (currentLang === 'en' ? 'Rescue Vehicle' : 'Xe Cứu Hộ')}
-                    {activeTrackingEta.unitTypeName ? ` • ${activeTrackingEta.unitTypeName}` : ''}
+                    {(activeTrackingEta.activeUnitsCount || 1) > 1
+                      ? (currentLang === 'en'
+                          ? ` (+${(activeTrackingEta.activeUnitsCount || 1) - 1} more)`
+                          : ` (+${(activeTrackingEta.activeUnitsCount || 1) - 1} xe)`)
+                      : activeTrackingEta.unitTypeName
+                        ? ` • ${activeTrackingEta.unitTypeName}`
+                        : ''}
                   </Text>
                   <Text style={styles.etaSub} numberOfLines={1}>
                     {activeTrackingEta.status === 'OnScene'
@@ -1758,7 +1928,7 @@ export const SafetyMapScreen: React.FC = () => {
               )}
             </TouchableOpacity>
 
-            {!isViewingDuplicateHistory && (
+            {!activeTrackingEta.isDuplicateView && (
               <TouchableOpacity
                 style={styles.etaSupplementRow}
                 activeOpacity={0.8}
@@ -1781,6 +1951,7 @@ export const SafetyMapScreen: React.FC = () => {
             : raw === '4' ? 'Dispatched'
             : raw === '5' ? 'InProgress'
             : raw === '8' ? 'Escalated'
+            : raw === '9' ? 'Linked'
             : raw;
           const isEnUi = currentLang === 'en';
           const bannerMeta =
@@ -1811,7 +1982,7 @@ export const SafetyMapScreen: React.FC = () => {
                       labelColor: '#1E40AF',
                       textColor: '#2563EB',
                     }
-                  : st === 'Pending' || st === 'AiProcessing' || st === 'AiProcessed'
+                  : st === 'Pending' || st === 'AiProcessing' || st === 'AiProcessed' || st === 'Linked'
                     ? {
                         badge: isEnUi ? 'PENDING' : 'CHỜ TIẾP NHẬN',
                         sub: isEnUi ? 'Signal received • Waiting for dispatcher verification' : 'Đã gửi tín hiệu • Chờ điều phối viên tiếp nhận',
@@ -1842,16 +2013,18 @@ export const SafetyMapScreen: React.FC = () => {
               </View>
             </View>
 
-            <TouchableOpacity
-              style={styles.etaSupplementRow}
-              activeOpacity={0.8}
-              onPress={() => setSupplementIncidentId(pendingIncident.incidentId)}
-            >
-              <PlusCircle size={13} color="#0284C7" />
-              <Text style={styles.etaSupplementText}>
-                {isEnUi ? 'Add scene details' : 'Bổ sung thông tin hiện trường'}
-              </Text>
-            </TouchableOpacity>
+            {!pendingIncident.isDuplicateView && (
+              <TouchableOpacity
+                style={styles.etaSupplementRow}
+                activeOpacity={0.8}
+                onPress={() => setSupplementIncidentId(pendingIncident.incidentId)}
+              >
+                <PlusCircle size={13} color="#0284C7" />
+                <Text style={styles.etaSupplementText}>
+                  {isEnUi ? 'Add scene details' : 'Bổ sung thông tin hiện trường'}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
           );
         })() : null}

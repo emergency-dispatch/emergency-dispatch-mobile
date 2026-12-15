@@ -28,4 +28,11 @@ export const Dimensions = {
   get: vi.fn(() => ({ width: 390, height: 844 })),
 };
 
-export default { Platform, Alert, AppState, Dimensions };
+export const NativeModules: Record<string, any> = {};
+
+export const TurboModuleRegistry = {
+  get: vi.fn(() => null),
+  getEnforcing: vi.fn(() => null),
+};
+
+export default { Platform, Alert, AppState, Dimensions, NativeModules, TurboModuleRegistry };

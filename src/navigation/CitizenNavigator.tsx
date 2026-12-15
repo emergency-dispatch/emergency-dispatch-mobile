@@ -41,6 +41,7 @@ export const CitizenNavigator: React.FC = () => {
       <Tab.Navigator
         screenOptions={({ route }) => ({
           headerShown: false,
+          freezeOnBlur: true,
           tabBarStyle: (route.params as { fullscreenMap?: boolean } | undefined)?.fullscreenMap
             ? { display: 'none' }
             : baseTabBarStyle,

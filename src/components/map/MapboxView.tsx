@@ -66,7 +66,7 @@ const EMPTY_MARKERS: MapMarkerItem[] = [];
 const EMPTY_COORDINATES: RouteCoordinate[] = [];
 const EMPTY_ROUTES: RoutePathItem[] = [];
 
-export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
+const MapboxViewInner = forwardRef<MapboxViewRef, MapboxViewProps>(
   (
     {
       userLatitude = 10.776889,
@@ -117,93 +117,102 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
       fitBounds,
     };
 
-    // Sync service area circle
+    const callbacksRef = useRef({ onMarkerPress, onMapPress, onPopupOpen, onPopupClose });
+    callbacksRef.current = { onMarkerPress, onMapPress, onPopupOpen, onPopupClose };
+
+    // Deduplicate WebView bridge injections so unchanged 3s-8s polls do zero DOM/bridge work
+    const lastSentRef = useRef({
+      serviceArea: '',
+      pickedLocation: '',
+      markers: '',
+      routes: '',
+      userLoc: '',
+      mapStyle: '',
+    });
+
+    // Sync service area circle/polygon (deduplicated; removes earlier duplicate effect)
     useEffect(() => {
-      if (isMapReadyRef.current) {
-        const js = `
-          if (window.setServiceArea) {
-            window.setServiceArea(${JSON.stringify(serviceArea)});
-          }
-          true;
-        `;
-        webViewRef.current?.injectJavaScript(js);
-      }
+      if (!isMapReadyRef.current) return;
+      const serialized = JSON.stringify(serviceArea);
+      if (lastSentRef.current.serviceArea === serialized) return;
+      lastSentRef.current.serviceArea = serialized;
+      webViewRef.current?.injectJavaScript(`
+        if (window.setServiceArea) {
+          window.setServiceArea(${serialized});
+        }
+        true;
+      `);
     }, [serviceArea]);
 
     // Sync picked fixed location marker
     useEffect(() => {
-      if (isMapReadyRef.current) {
-        const js = `
-          if (window.setPickedLocation) {
-            window.setPickedLocation(${JSON.stringify(pickedLocation)});
-          }
-          true;
-        `;
-        webViewRef.current?.injectJavaScript(js);
-      }
+      if (!isMapReadyRef.current) return;
+      const serialized = JSON.stringify(pickedLocation);
+      if (lastSentRef.current.pickedLocation === serialized) return;
+      lastSentRef.current.pickedLocation = serialized;
+      webViewRef.current?.injectJavaScript(`
+        if (window.setPickedLocation) {
+          window.setPickedLocation(${serialized});
+        }
+        true;
+      `);
     }, [pickedLocation]);
 
-    // Sync markers whenever markers array changes without reloading the webview
+    // Sync markers whenever markers payload actually changes without redrawing routes
     useEffect(() => {
-      if (isMapReadyRef.current) {
-        const js = `
-          if (window.setMarkers) {
-            window.setMarkers(${JSON.stringify(markers)});
-          }
-          ${fitBounds ? `if (window.fitAllBounds) { window.fitAllBounds(${userLatitude}, ${userLongitude}, ${JSON.stringify(markers)}, ${JSON.stringify(routeCoordinates)}); }` : ''}
-          true;
-        `;
-        webViewRef.current?.injectJavaScript(js);
-      }
-    }, [markers, fitBounds, userLatitude, userLongitude, routeCoordinates]);
+      if (!isMapReadyRef.current) return;
+      const serialized = JSON.stringify(markers);
+      if (lastSentRef.current.markers === serialized) return;
+      lastSentRef.current.markers = serialized;
+      const s = latestStateRef.current;
+      const js = `
+        if (window.setMarkers) {
+          window.setMarkers(${serialized});
+        }
+        ${fitBounds ? `if (window.fitAllBounds) { window.fitAllBounds(${s.userLatitude}, ${s.userLongitude}, ${serialized}, ${JSON.stringify(s.routeCoordinates)}); }` : ''}
+        true;
+      `;
+      webViewRef.current?.injectJavaScript(js);
+    }, [markers, fitBounds]);
 
-    // Sync route polyline(s) coordinates
+    // Sync route polyline(s) only when route data changes (not on marker/GPS ticks)
     useEffect(() => {
-      if (isMapReadyRef.current) {
-        const effectiveRoutes: RoutePathItem[] =
-          routes.length > 0
-            ? routes
-            : routeCoordinates.length >= 2
-              ? [{ coordinates: routeCoordinates, isApproximate: isApproximateRoute }]
-              : [];
-        const js = `
-          if (window.setRoutes) {
-            window.setRoutes(${JSON.stringify(effectiveRoutes)});
-          } else if (window.setRoute) {
-            window.setRoute(${JSON.stringify(routeCoordinates)}, ${isApproximateRoute ? 'true' : 'false'});
-          }
-          ${fitBounds ? `if (window.fitAllBounds) { window.fitAllBounds(${userLatitude}, ${userLongitude}, ${JSON.stringify(markers)}, ${JSON.stringify(routeCoordinates)}, ${JSON.stringify(effectiveRoutes)}); }` : ''}
-          true;
-        `;
-        webViewRef.current?.injectJavaScript(js);
-      }
-    }, [routeCoordinates, routes, isApproximateRoute, fitBounds, markers, userLatitude, userLongitude]);
+      if (!isMapReadyRef.current) return;
+      const effectiveRoutes: RoutePathItem[] =
+        routes.length > 0
+          ? routes
+          : routeCoordinates.length >= 2
+            ? [{ coordinates: routeCoordinates, isApproximate: isApproximateRoute }]
+            : [];
+      const serialized = JSON.stringify(effectiveRoutes);
+      if (lastSentRef.current.routes === serialized) return;
+      lastSentRef.current.routes = serialized;
+      const s = latestStateRef.current;
+      const js = `
+        if (window.setRoutes) {
+          window.setRoutes(${serialized});
+        } else if (window.setRoute) {
+          window.setRoute(${JSON.stringify(routeCoordinates)}, ${isApproximateRoute ? 'true' : 'false'});
+        }
+        ${fitBounds ? `if (window.fitAllBounds) { window.fitAllBounds(${s.userLatitude}, ${s.userLongitude}, ${JSON.stringify(s.markers)}, ${JSON.stringify(routeCoordinates)}, ${serialized}); }` : ''}
+        true;
+      `;
+      webViewRef.current?.injectJavaScript(js);
+    }, [routeCoordinates, routes, isApproximateRoute, fitBounds]);
 
     // Sync user location marker when user coordinates update
     useEffect(() => {
-      if (isMapReadyRef.current) {
-        const js = `
-          if (window.setUserLocation) {
-            window.setUserLocation(${userLatitude}, ${userLongitude});
-          }
-          true;
-        `;
-        webViewRef.current?.injectJavaScript(js);
-      }
+      if (!isMapReadyRef.current) return;
+      const key = `${userLatitude},${userLongitude}`;
+      if (lastSentRef.current.userLoc === key) return;
+      lastSentRef.current.userLoc = key;
+      webViewRef.current?.injectJavaScript(`
+        if (window.setUserLocation) {
+          window.setUserLocation(${userLatitude}, ${userLongitude});
+        }
+        true;
+      `);
     }, [userLatitude, userLongitude]);
-
-    // Sync Admin-configured service area whenever fetched or updated
-    useEffect(() => {
-      if (isMapReadyRef.current) {
-        const js = `
-          if (window.setServiceArea) {
-            window.setServiceArea(${JSON.stringify(serviceArea)});
-          }
-          true;
-        `;
-        webViewRef.current?.injectJavaScript(js);
-      }
-    }, [serviceArea]);
 
     useImperativeHandle(ref, () => ({
       flyTo: (lat: number, lng: number, zoom = 16, preserveCloserZoom = false) => {
@@ -283,15 +292,15 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
 
     // Sync mapStyle dynamically inside Leaflet without reloading WebView
     useEffect(() => {
-      if (isMapReadyRef.current) {
-        const js = `
-          if (window.setMapStyle) {
-            window.setMapStyle(${JSON.stringify(mapStyle)});
-          }
-          true;
-        `;
-        webViewRef.current?.injectJavaScript(js);
-      }
+      if (!isMapReadyRef.current) return;
+      if (lastSentRef.current.mapStyle === mapStyle) return;
+      lastSentRef.current.mapStyle = mapStyle;
+      webViewRef.current?.injectJavaScript(`
+        if (window.setMapStyle) {
+          window.setMapStyle(${JSON.stringify(mapStyle)});
+        }
+        true;
+      `);
     }, [mapStyle]);
 
     const handleMessage = (event: WebViewMessageEvent) => {
@@ -306,15 +315,27 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
               : s.routeCoordinates && s.routeCoordinates.length >= 2
                 ? [{ coordinates: s.routeCoordinates, isApproximate: s.isApproximateRoute }]
                 : [];
+          const serviceAreaJson = JSON.stringify(s.serviceArea);
+          const pickedLocationJson = JSON.stringify(s.pickedLocation);
+          const markersJson = JSON.stringify(s.markers);
+          const routesJson = JSON.stringify(effectiveInitRoutes);
+          lastSentRef.current = {
+            serviceArea: serviceAreaJson,
+            pickedLocation: pickedLocationJson,
+            markers: markersJson,
+            routes: routesJson,
+            userLoc: `${s.userLatitude},${s.userLongitude}`,
+            mapStyle,
+          };
           // Initial push of markers, route(s), user location, service area, and picked location
           const js = `
-            if (window.setMapStyle) window.setMapStyle(${JSON.stringify(mapStyle)});
+            ${mapStyle !== initialStyleRef.current ? `if (window.setMapStyle) window.setMapStyle(${JSON.stringify(mapStyle)});` : ''}
             if (window.setUserLocation) window.setUserLocation(${s.userLatitude}, ${s.userLongitude});
-            if (window.setServiceArea) window.setServiceArea(${JSON.stringify(s.serviceArea)});
-            if (window.setPickedLocation) window.setPickedLocation(${JSON.stringify(s.pickedLocation)});
-            if (window.setMarkers) window.setMarkers(${JSON.stringify(s.markers)});
-            if (window.setRoutes) window.setRoutes(${JSON.stringify(effectiveInitRoutes)});
-            ${s.fitBounds ? `if (window.fitAllBounds) { window.fitAllBounds(${s.userLatitude}, ${s.userLongitude}, ${JSON.stringify(s.markers)}, ${JSON.stringify(s.routeCoordinates)}, ${JSON.stringify(effectiveInitRoutes)}); }` : ''}
+            if (window.setServiceArea) window.setServiceArea(${serviceAreaJson});
+            if (window.setPickedLocation) window.setPickedLocation(${pickedLocationJson});
+            if (window.setMarkers) window.setMarkers(${markersJson});
+            if (window.setRoutes) window.setRoutes(${routesJson});
+            ${s.fitBounds ? `if (window.fitAllBounds) { window.fitAllBounds(${s.userLatitude}, ${s.userLongitude}, ${markersJson}, ${JSON.stringify(s.routeCoordinates)}, ${routesJson}); }` : ''}
             true;
           `;
           webViewRef.current?.injectJavaScript(js);
@@ -326,19 +347,19 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
             );
           });
         } else if (payload.type === 'MARKER_CLICK') {
-          const found = markers.find((m) => m.id === payload.markerId);
-          if (found && onMarkerPress) {
-            onMarkerPress(found);
+          const found = latestStateRef.current.markers.find((m) => m.id === payload.markerId);
+          if (found && callbacksRef.current.onMarkerPress) {
+            callbacksRef.current.onMarkerPress(found);
           }
-        } else if (payload.type === 'MAP_CLICK' && onMapPress) {
-          onMapPress({
+        } else if (payload.type === 'MAP_CLICK' && callbacksRef.current.onMapPress) {
+          callbacksRef.current.onMapPress({
             latitude: payload.latitude,
             longitude: payload.longitude,
           });
-        } else if (payload.type === 'POPUP_OPEN' && onPopupOpen && payload.markerId) {
-          onPopupOpen(payload.markerId);
-        } else if (payload.type === 'POPUP_CLOSE' && onPopupClose) {
-          onPopupClose();
+        } else if (payload.type === 'POPUP_OPEN' && callbacksRef.current.onPopupOpen && payload.markerId) {
+          callbacksRef.current.onPopupOpen(payload.markerId);
+        } else if (payload.type === 'POPUP_CLOSE' && callbacksRef.current.onPopupClose) {
+          callbacksRef.current.onPopupClose();
         }
       } catch {
         // ignore
@@ -353,8 +374,8 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
   <meta charset="utf-8" />
   <title>Emergency Safety Map</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';document.head.appendChild(s);"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';" />
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';s.onload=function(){window.__initLeafletMap&&window.__initLeafletMap();};document.head.appendChild(s);"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body, #map { width: 100%; height: 100%; background: #E2E8F0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -404,13 +425,12 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
     .marker-fire { background: #D97706; }
     .marker-ambulance { background: #0284C7; }
 
-    /* Standard Station Pin */
+    /* Standard Station Pin (avoid CSS filter:drop-shadow on Android WebView for smoother panning) */
     .station-marker-wrap {
       display: flex;
       flex-direction: column;
       align-items: center;
       cursor: pointer;
-      filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.4));
     }
     .station-marker-box {
       width: 32px;
@@ -418,6 +438,7 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
       border-radius: 9px;
       background: #1E293B;
       border: 2px solid #FFFFFF;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.4);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -590,8 +611,7 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
       flex-direction: column;
       align-items: center;
       position: relative;
-      filter: drop-shadow(0 4px 12px rgba(220, 38, 38, 0.6));
-      animation: bouncePin 0.4s ease-out;
+      animation: bouncePin 0.35s ease-out;
     }
     .picked-marker-box {
       width: 38px;
@@ -633,10 +653,14 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
 <body>
   <div id="map"></div>
   <script>
+    window.__initLeafletMap = function() {
+    if (window.__mapInitialized || typeof L === 'undefined') return;
+    window.__mapInitialized = true;
     var isEn = '${language}' === 'en';
     var map = L.map('map', {
       center: [${initialCenterRef.current.lat}, ${initialCenterRef.current.lng}],
       zoom: 15,
+      preferCanvas: true,
       zoomControl: false,
       attributionControl: false,
       dragging: ${interactive ? 'true' : 'false'},
@@ -679,14 +703,20 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
       var mbLayer = L.tileLayer(urls.mapbox, {
         maxZoom: 20,
         tileSize: 256,
+        updateWhenIdle: true,
+        keepBuffer: 2,
         attribution: '&copy; Mapbox &copy; OpenStreetMap'
       });
       var fbLayer = L.tileLayer(urls.fallback, {
         maxZoom: 20,
+        updateWhenIdle: true,
+        keepBuffer: 2,
         attribution: '&copy; OpenStreetMap'
       });
       var osmFallbackLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
+        updateWhenIdle: true,
+        keepBuffer: 2,
         attribution: '&copy; OpenStreetMap'
       });
       var switched = false;
@@ -735,28 +765,8 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
       }));
     }
 
-    // Service area boundary updater (polygon GeoJSON if configured by Admin, else circle)
-    var activeBoundaryPopup = null;
-    var lastBoundaryTapLatLng = null;
-    var boundaryPopupWasOpen = false;
-    map.on('preclick', function() {
-      // Capture state before Leaflet's preclick auto-closes the popup on tap
-      boundaryPopupWasOpen = !!(activeBoundaryPopup && activeBoundaryPopup.isOpen());
-    });
-    window.__pickBoundaryLocation = function() {
-      boundaryPopupWasOpen = false;
-      if (activeBoundaryPopup) map.closePopup(activeBoundaryPopup);
-      if (lastBoundaryTapLatLng) {
-        emitMapClick(lastBoundaryTapLatLng);
-      }
-    };
-
+    // Service area boundary updater (non-interactive overlay so tapping anywhere inside pins immediately)
     window.setServiceArea = function(area) {
-      boundaryPopupWasOpen = false;
-      if (activeBoundaryPopup && activeBoundaryPopup.isOpen()) {
-        map.closePopup(activeBoundaryPopup);
-      }
-      activeBoundaryPopup = null;
       window.serviceAreaLayer.clearLayers();
       if (!area) return;
       var styleOpts = {
@@ -764,7 +774,8 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
         weight: 2.2,
         dashArray: '6, 6',
         fillColor: '#EF4444',
-        fillOpacity: 0.08
+        fillOpacity: 0.08,
+        interactive: false
       };
       var parsedBoundary = null;
       if (area.boundaryGeoJson) {
@@ -778,46 +789,15 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
       var hasPolygon = Boolean(parsedBoundary && (parsedBoundary.type === 'Polygon' || parsedBoundary.type === 'MultiPolygon'));
       if (area.enabled === false && !hasPolygon) return;
 
-      var boundaryLayer = null;
       if (hasPolygon) {
-        boundaryLayer = L.geoJSON(parsedBoundary, { style: styleOpts }).addTo(window.serviceAreaLayer);
+        L.geoJSON(parsedBoundary, { style: styleOpts, interactive: false }).addTo(window.serviceAreaLayer);
       } else {
         var centerLat = area.centerLat;
         var centerLng = area.centerLng;
         var radiusMeters = (area.radiusKm || 4.5) * 1000;
         if (typeof centerLat !== 'number' || typeof centerLng !== 'number') return;
-        boundaryLayer = L.circle([centerLat, centerLng], Object.assign({ radius: radiusMeters }, styleOpts)).addTo(window.serviceAreaLayer);
+        L.circle([centerLat, centerLng], Object.assign({ radius: radiusMeters }, styleOpts)).addTo(window.serviceAreaLayer);
       }
-
-      var areaBadge = isEn ? 'OPERATIONAL BOUNDARY' : 'RANH GIỚI VẬN HÀNH';
-      var areaName = area.name || (isEn ? 'Emergency Service Area (IZ)' : 'Khu Vực Phục Vụ Cứu Hộ (KCN)');
-      var areaDesc = parsedBoundary
-        ? (isEn ? 'Configured polygon boundary' : 'Phạm vi ranh giới đa giác đã cấu hình')
-        : ((isEn ? 'Dispatch response radius: ' : 'Bán kính điều phối ứng cứu: ') + '<b>' + (area.radiusKm || 4.5) + ' km</b>');
-      var pickPrompt = isEn ? '📍 Tap again to select as report location' : '📍 Chạm lần nữa để chọn làm vị trí báo cáo';
-
-      activeBoundaryPopup = L.popup().setContent(
-        '<div onclick="window.__pickBoundaryLocation && window.__pickBoundaryLocation()" style="cursor:pointer">' +
-        '<div class="popup-badge badge-red">' + areaBadge + '</div>' +
-        '<div class="popup-title">🛡️ ' + areaName + '</div>' +
-        '<div class="popup-desc">' + areaDesc + '</div>' +
-        '<button type="button" class="popup-pick-btn">' + pickPrompt + '</button>' +
-        '</div>'
-      );
-
-      boundaryLayer.on('click', function(e) {
-        L.DomEvent.stopPropagation(e);
-        if (boundaryPopupWasOpen || (activeBoundaryPopup && activeBoundaryPopup.isOpen())) {
-          boundaryPopupWasOpen = false;
-          if (activeBoundaryPopup) map.closePopup(activeBoundaryPopup);
-          emitMapClick(e.latlng);
-          return;
-        }
-        lastBoundaryTapLatLng = e.latlng;
-        if (activeBoundaryPopup) {
-          activeBoundaryPopup.setLatLng(e.latlng).openOn(map);
-        }
-      });
     };
 
     var INCIDENT_PATHS = {
@@ -1095,8 +1075,14 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
                 ? { bg: '#F0F9FF', border: '#0284C7', icon: '#0369A1', badge: 'badge-blue', label: isEn ? 'AREA WARNING' : 'CẢNH BÁO KHU VỰC' }
                 : { bg: '#FFF7ED', border: '#EA580C', icon: '#C2410C', badge: 'badge-amber', label: isEn ? 'AREA INCIDENT' : 'SỰ CỐ KHU VỰC' };
           var pGlyph = SVG_ICONS[pCat] || SVG_ICONS.unknown;
-          customHtml = '<div style="width:28px;height:28px;border-radius:9px;background:' + pPalette.bg + ';border:2px solid ' + pPalette.border + ';box-shadow:0 2px 8px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;cursor:pointer;">' +
+          var jamBadgeHtml = m.hasTrafficJam
+            ? '<span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:9999px;background:#0F172A;border:1.5px solid #F59E0B;box-shadow:0 1px 4px rgba(15,23,42,0.5);display:flex;align-items:center;justify-content:center;pointer-events:none;">' +
+              '<svg viewBox="0 0 24 24" width="10" height="10" fill="#FBBF24"><path d="M5 11l1.5-4.5A2 2 0 0 1 8.4 5h7.2a2 2 0 0 1 1.9 1.5L19 11h1a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-1v1a1 1 0 0 1-1 1h-1.5a1 1 0 0 1-1-1v-1h-7v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-1H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h1zm2.2-4L6.3 10h11.4l-.9-3H7.2zM6.5 14.5a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4zm11 0a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4z"/></svg>' +
+              '</span>'
+            : '';
+          customHtml = '<div style="position:relative;width:28px;height:28px;border-radius:9px;background:' + pPalette.bg + ';border:2px solid ' + pPalette.border + ';box-shadow:0 2px 8px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;cursor:pointer;">' +
             pGlyph.replace('width="16" height="16"', 'width="14" height="14"').replace(/\{COLOR\}/g, pPalette.icon) +
+            jamBadgeHtml +
             '</div>';
           iconSize = [28, 28];
           iconAnchor = [14, 14];
@@ -1171,9 +1157,14 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
             '<div style="font-size:10px;font-weight:700;color:' + stColor + ';margin-top:5px;padding-top:5px;border-top:1px solid #E2E8F0;">' + stPrefix + stText + '</div>' +
             '</div>';
         } else {
+          var descHtml = m.description ? '<div class="popup-desc">' + m.description + '</div>' : '';
+          var trafficHtml = m.trafficWarning
+            ? '<div style="margin-top:5px;padding:4px 6px;border-radius:6px;background:#FFFBEB;border:1px solid #FDE68A;color:#B45309;font-size:10.5px;font-weight:700;line-height:1.35;">' + m.trafficWarning + '</div>'
+            : '';
           popupHtml = '<span class="popup-badge ' + badgeClass + '">' + badgeText + '</span>' +
             '<div class="popup-title">' + m.title + '</div>' +
-            '<div class="popup-desc">' + m.description + '</div>' +
+            descHtml +
+            trafficHtml +
             etaPopupHtml +
             phoneHtml;
         }
@@ -1193,6 +1184,7 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
           m.etaMinutes || '',
           m.distanceKm || '',
           m.isMine ? '1' : '0',
+          m.hasTrafficJam ? '1' : '0',
           typeof m.heading === 'number' ? Math.round(m.heading) : ''
         ].join('|');
 
@@ -1370,6 +1362,8 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
     if (window.ReactNativeWebView) {
       window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MAP_READY' }));
     }
+    };
+    window.__initLeafletMap();
   </script>
 </body>
 </html>
@@ -1379,6 +1373,14 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
 
     useEffect(() => {
       isMapReadyRef.current = false;
+      lastSentRef.current = {
+        serviceArea: '',
+        pickedLocation: '',
+        markers: '',
+        routes: '',
+        userLoc: '',
+        mapStyle: '',
+      };
     }, [htmlContent]);
 
     const webViewSource = useMemo(
@@ -1397,6 +1399,7 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
           onMessage={handleMessage}
           javaScriptEnabled={true}
           domStorageEnabled={true}
+          cacheEnabled={true}
           originWhitelist={['*']}
           mixedContentMode="always"
           androidHardwareAccelerationDisabled={false}
@@ -1418,6 +1421,22 @@ export const MapboxView = forwardRef<MapboxViewRef, MapboxViewProps>(
     );
   }
 );
+
+export const MapboxView = React.memo(MapboxViewInner, (prev, next) => (
+  prev.userLatitude === next.userLatitude &&
+  prev.userLongitude === next.userLongitude &&
+  prev.markers === next.markers &&
+  prev.routeCoordinates === next.routeCoordinates &&
+  prev.routes === next.routes &&
+  prev.isApproximateRoute === next.isApproximateRoute &&
+  prev.serviceArea === next.serviceArea &&
+  prev.pickedLocation === next.pickedLocation &&
+  prev.fitBounds === next.fitBounds &&
+  prev.interactive === next.interactive &&
+  prev.mapStyle === next.mapStyle &&
+  prev.language === next.language &&
+  prev.style === next.style
+));
 
 const styles = StyleSheet.create({
   container: {

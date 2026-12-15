@@ -29,6 +29,12 @@ import { incidentService } from '../../services/incident.service';
 import { mobileTrackingHub, mobileIncidentHub, MobileHubEvents } from '../../services/signalr.service';
 import type { CitizenTracking, IncidentResponseDto } from '../../types/incident';
 import { resolveIncidentCategory, resolveVehicleMeta } from '../../utils/incidentFleetMeta';
+import {
+  getActiveTrackingUnits,
+  isTrackingIncidentClosed,
+  pickHighlightTrackingUnit,
+  resolveAggregateDispatchStatus,
+} from '../../utils/citizenTracking';
 
 export interface CitizenTrackingModalProps {
   visible: boolean;
@@ -58,13 +64,9 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
   const stopPollingRef = useRef<boolean>(false);
 
   const isDuplicateView = Boolean(asDuplicateReporter || incidentDetail?.viewedAsDuplicateReporter);
-  const isIncidentClosed =
-    incidentDetail?.status === 'Completed' ||
-    incidentDetail?.status === 'Cancelled' ||
-    tracking?.incidentStatus === 'Completed' ||
-    tracking?.incidentStatus === 'Cancelled' ||
-    tracking?.dispatchStatus === 'Completed' ||
-    tracking?.dispatchStatus === 'Cancelled';
+  const activeUnits = getActiveTrackingUnits(tracking);
+  const highlightUnit = pickHighlightTrackingUnit(activeUnits);
+  const isIncidentClosed = isTrackingIncidentClosed(incidentDetail?.status, tracking);
 
   const fetchTracking = useCallback(
     async (isSilent = false) => {
@@ -86,12 +88,8 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
         }
 
         if (trackRes.status === 'fulfilled' && trackRes.value) {
-          if (
-            trackRes.value.incidentStatus === 'Completed' ||
-            trackRes.value.incidentStatus === 'Cancelled' ||
-            trackRes.value.dispatchStatus === 'Completed' ||
-            trackRes.value.dispatchStatus === 'Cancelled'
-          ) {
+          const detailStatus = detailRes.status === 'fulfilled' ? detailRes.value?.status : undefined;
+          if (isTrackingIncidentClosed(detailStatus, trackRes.value)) {
             stopPollingRef.current = true;
           }
           setTracking(trackRes.value);
@@ -169,20 +167,48 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
       });
       const unsubLocation = mobileTrackingHub.on(MobileHubEvents.ReceiveRescueUnitLocation, (msg: any) => {
         const targetId = msg?.incidentId || msg?.IncidentId;
-        if (targetId && targetId.toLowerCase() !== incidentId.toLowerCase()) return;
+        if (targetId && String(targetId).toLowerCase() !== incidentId.toLowerCase()) return;
+        const unitId = msg?.rescueUnitId || msg?.RescueUnitId;
         const lat = msg?.latitude ?? msg?.Latitude;
         const lng = msg?.longitude ?? msg?.Longitude;
         if (typeof lat === 'number' && typeof lng === 'number') {
-          setTracking((prev) => (prev ? { ...prev, vehicleLat: lat, vehicleLng: lng } : prev));
+          setTracking((prev) => {
+            if (!prev) return prev;
+            const nextUnits = Array.isArray(prev.units)
+              ? prev.units.map((u) =>
+                  unitId && u.rescueUnitId === unitId
+                    ? { ...u, vehicleLat: lat, vehicleLng: lng }
+                    : u
+                )
+              : prev.units;
+            const updatePrimary = !unitId || !prev.rescueUnitId || prev.rescueUnitId === unitId;
+            return {
+              ...prev,
+              vehicleLat: updatePrimary ? lat : prev.vehicleLat,
+              vehicleLng: updatePrimary ? lng : prev.vehicleLng,
+              units: nextUnits,
+            };
+          });
         }
       });
-      const unsubAssign = mobileIncidentHub.on(MobileHubEvents.ReceiveAssignmentStatus, () => fetchTracking(true));
+      const unsubAssign = mobileIncidentHub.on(MobileHubEvents.ReceiveAssignmentStatus, (evt: any) => {
+        const targetId = evt?.incidentId || evt?.IncidentId;
+        if (targetId && String(targetId).toLowerCase() !== incidentId.toLowerCase()) return;
+        fetchTracking(true);
+      });
       const unsubInc = mobileIncidentHub.on(MobileHubEvents.ReceiveIncidentStatus, (evt: any) => {
+        const targetId = evt?.id || evt?.Id || evt?.incidentId || evt?.IncidentId;
+        if (targetId && String(targetId).toLowerCase() !== incidentId.toLowerCase()) return;
         const nextStatus = evt?.status || evt?.Status;
         if (nextStatus === 'Completed' || nextStatus === 'Cancelled') {
           stopPollingRef.current = true;
           setIncidentDetail((prev) => (prev ? { ...prev, status: nextStatus } : prev));
         }
+        fetchTracking(true);
+      });
+      const unsubIncUpdate = mobileIncidentHub.on(MobileHubEvents.ReceiveIncidentUpdate, (evt: any) => {
+        const targetId = evt?.id || evt?.Id || evt?.incidentId || evt?.IncidentId;
+        if (targetId && String(targetId).toLowerCase() !== incidentId.toLowerCase()) return;
         fetchTracking(true);
       });
 
@@ -197,6 +223,7 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
         unsubLocation();
         unsubAssign();
         unsubInc();
+        unsubIncUpdate();
       };
     } else {
       setTracking(null);
@@ -250,18 +277,22 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
   };
 
   const effectiveIncidentStatus = tracking?.incidentStatus || incidentDetail?.status;
+  const aggregateDispatchStatus = resolveAggregateDispatchStatus(tracking);
   const effectiveBadgeKey =
-    tracking?.dispatchStatus && tracking.dispatchStatus !== 'PendingDispatch'
-      ? tracking.dispatchStatus
+    activeUnits.length > 0 && aggregateDispatchStatus && aggregateDispatchStatus !== 'PendingDispatch'
+      ? aggregateDispatchStatus
       : effectiveIncidentStatus;
   const statusBadge = getStatusBadge(effectiveBadgeKey);
 
   const handleCallHotline = () => {
-    const phone = tracking?.stationPhoneNumber || '114';
+    const phone = highlightUnit?.stationPhoneNumber || tracking?.stationPhoneNumber || '114';
     Linking.openURL(`tel:${phone}`).catch(() => { });
   };
 
-  const vehicleMeta = resolveVehicleMeta(tracking?.unitTypeName, tracking?.plateNumber);
+  const vehicleMeta = resolveVehicleMeta(
+    highlightUnit?.unitTypeName || tracking?.unitTypeName,
+    highlightUnit?.plateNumber || tracking?.plateNumber
+  );
   const VehicleIcon = vehicleMeta.icon;
   const categoryMeta = resolveIncidentCategory(
     incidentDetail?.eventType,
@@ -368,12 +399,16 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
                       {isEn ? 'Live rescue vehicle tracking session has ended.' : 'Phiên theo dõi xe cứu hộ trực tiếp đã kết thúc.'}
                     </Text>
                   </View>
-                ) : tracking ? (
+                ) : tracking && activeUnits.length > 0 && highlightUnit ? (
                   <>
                     {/* Hero Telemetry Status Box */}
                     <View style={styles.heroStatusBox}>
                       <View style={styles.heroStatusRow}>
-                        <Text style={styles.heroStatusLabel}>{isEn ? 'RESCUE PROGRESS' : 'TIẾN ĐỘ ỨNG CỨU'}</Text>
+                        <Text style={styles.heroStatusLabel}>
+                          {activeUnits.length > 1
+                            ? (isEn ? `RESCUE PROGRESS (${activeUnits.length} UNITS)` : `TIẾN ĐỘ ỨNG CỨU (${activeUnits.length} XE)`)
+                            : (isEn ? 'RESCUE PROGRESS' : 'TIẾN ĐỘ ỨNG CỨU')}
+                        </Text>
                         <View
                           style={[
                             styles.heroStatusBadge,
@@ -393,8 +428,14 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
                             <Text style={styles.heroStatLabel}>{isEn ? 'ESTIMATED (ETA)' : 'DỰ KIẾN (ETA)'}</Text>
                           </View>
                           <Text style={styles.heroStatValue}>
-                            ~{tracking?.estimatedArrivalMinutes || 1}{' '}
-                            <Text style={styles.heroStatUnit}>{isEn ? 'min' : 'phút'}</Text>
+                            {highlightUnit.dispatchStatus === 'OnScene' ? (
+                              <Text style={{ color: '#059669' }}>{isEn ? 'On Scene' : 'Đã tới'}</Text>
+                            ) : (
+                              <>
+                                ~{highlightUnit.estimatedArrivalMinutes || tracking.estimatedArrivalMinutes || 1}{' '}
+                                <Text style={styles.heroStatUnit}>{isEn ? 'min' : 'phút'}</Text>
+                              </>
+                            )}
                           </Text>
                         </View>
 
@@ -404,37 +445,72 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
                             <Text style={styles.heroStatLabel}>{isEn ? 'DISTANCE' : 'KHOẢNG CÁCH'}</Text>
                           </View>
                           <Text style={[styles.heroStatValue, { color: '#0284C7' }]}>
-                            {tracking?.distanceKm ? tracking.distanceKm.toFixed(1) : '0.0'}{' '}
+                            {highlightUnit.dispatchStatus === 'OnScene'
+                              ? '0.0'
+                              : (highlightUnit.distanceKm ?? tracking.distanceKm ?? 0).toFixed(1)}{' '}
                             <Text style={styles.heroStatUnit}>km</Text>
                           </Text>
                         </View>
                       </View>
                     </View>
 
-                    {/* Rescue Vehicle Info Card */}
+                    {/* Rescue Vehicle Info Card(s) — hiển thị đầy đủ cả đội chính lẫn đội chi viện */}
                     <View style={styles.infoCard}>
                       <View style={styles.infoCardHeader}>
                         <VehicleIcon size={14} color={vehicleMeta.color} />
-                        <Text style={styles.infoCardTitle}>{isEn ? 'RESCUE VEHICLE' : 'PHƯƠNG TIỆN ỨNG CỨU'}</Text>
-                      </View>
-                      <View style={styles.infoRow}>
-                        <Text style={styles.infoLabel}>{isEn ? 'License Plate' : 'Biển số xe'}</Text>
-                        <Text style={styles.plateBadge}>
-                          {tracking?.plateNumber || '51C-001.12'}
+                        <Text style={styles.infoCardTitle}>
+                          {activeUnits.length > 1
+                            ? (isEn ? `RESPONDING UNITS (${activeUnits.length})` : `PHƯƠNG TIỆN ĐANG ỨNG CỨU (${activeUnits.length})`)
+                            : (isEn ? 'RESCUE VEHICLE' : 'PHƯƠNG TIỆN ỨNG CỨU')}
                         </Text>
                       </View>
-                      <View style={styles.infoRow}>
-                        <Text style={styles.infoLabel}>{isEn ? 'Vehicle Type' : 'Chủng loại'}</Text>
-                        <Text style={styles.infoValue}>
-                          {tracking?.unitTypeName || vehicleMeta.label}
-                        </Text>
-                      </View>
-                      <View style={styles.infoRow}>
-                        <Text style={styles.infoLabel}>{isEn ? 'Assigned Station' : 'Đơn vị phụ trách'}</Text>
-                        <Text style={styles.infoValue} numberOfLines={1}>
-                          {tracking?.stationName || (isEn ? 'CAD Command Center' : 'Trung tâm Chỉ huy CAD')}
-                        </Text>
-                      </View>
+                      {activeUnits.map((unit, idx) => {
+                        const unitMeta = resolveVehicleMeta(unit.unitTypeName, unit.plateNumber);
+                        const unitBadge = getStatusBadge(unit.dispatchStatus);
+                        return (
+                          <View
+                            key={unit.assignmentId || unit.rescueUnitId || String(idx)}
+                            style={idx > 0 ? styles.unitDivider : undefined}
+                          >
+                            <View style={styles.infoRow}>
+                              <View style={styles.unitPlateGroup}>
+                                <Text style={styles.plateBadge}>
+                                  {unit.plateNumber || (isEn ? 'Rescue Unit' : 'Xe cứu hộ')}
+                                </Text>
+                                {activeUnits.length > 1 && (
+                                  <View
+                                    style={[
+                                      styles.unitStatusPill,
+                                      { backgroundColor: unitBadge.bg, borderColor: unitBadge.border },
+                                    ]}
+                                  >
+                                    <Text style={[styles.unitStatusPillText, { color: unitBadge.text }]}>
+                                      {unitBadge.label}
+                                    </Text>
+                                  </View>
+                                )}
+                              </View>
+                              {activeUnits.length > 1 && unit.dispatchStatus !== 'OnScene' && (
+                                <Text style={styles.unitMiniEta}>
+                                  ~{unit.estimatedArrivalMinutes || 1}{isEn ? 'm' : 'p'}
+                                </Text>
+                              )}
+                            </View>
+                            <View style={styles.infoRow}>
+                              <Text style={styles.infoLabel}>{isEn ? 'Vehicle Type' : 'Chủng loại'}</Text>
+                              <Text style={styles.infoValue}>
+                                {unit.unitTypeName || unitMeta.label}
+                              </Text>
+                            </View>
+                            <View style={styles.infoRow}>
+                              <Text style={styles.infoLabel}>{isEn ? 'Assigned Station' : 'Đơn vị phụ trách'}</Text>
+                              <Text style={styles.infoValue} numberOfLines={1}>
+                                {unit.stationName || tracking.stationName || (isEn ? 'CAD Command Center' : 'Trung tâm Chỉ huy CAD')}
+                              </Text>
+                            </View>
+                          </View>
+                        );
+                      })}
                     </View>
                   </>
                 ) : (
@@ -444,9 +520,13 @@ export const CitizenTrackingModal: React.FC<CitizenTrackingModalProps> = ({
                       <Text style={styles.infoCardTitle}>{isEn ? 'RESCUE DISPATCH' : 'ĐIỀU PHỐI XE CỨU HỘ'}</Text>
                     </View>
                     <Text style={styles.notesText}>
-                      {isEn
-                        ? 'No rescue team has accepted yet. Vehicle location and route will appear automatically once dispatched.'
-                        : 'Chưa có tổ cứu hộ nhận lệnh. Vị trí xe và lộ trình sẽ tự động hiển thị ngay khi đội cứu hộ xác nhận xuất phát.'}
+                      {effectiveIncidentStatus === 'InProgress'
+                        ? (isEn
+                          ? 'Incident is still in progress. Waiting for the next assigned / backup rescue crew to confirm.'
+                          : 'Sự cố vẫn đang được xử lý. Đang chờ đội cứu hộ / chi viện tiếp theo xác nhận nhận lệnh.')
+                        : (isEn
+                          ? 'No rescue team has accepted yet. Vehicle location and route will appear automatically once dispatched.'
+                          : 'Chưa có tổ cứu hộ nhận lệnh. Vị trí xe và lộ trình sẽ tự động hiển thị ngay khi đội cứu hộ xác nhận xuất phát.')}
                     </Text>
                   </View>
                 )}
@@ -792,6 +872,36 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     paddingHorizontal: 7,
     paddingVertical: 2,
+  },
+  unitDivider: {
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingTop: 8,
+    marginTop: 4,
+    gap: 6,
+  },
+  unitPlateGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    flex: 1,
+  },
+  unitStatusPill: {
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  unitStatusPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  unitMiniEta: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#D97706',
+    marginLeft: 6,
   },
   addressText: {
     fontSize: 12.5,

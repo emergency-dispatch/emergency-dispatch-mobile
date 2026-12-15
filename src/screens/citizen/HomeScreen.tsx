@@ -10,7 +10,7 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useIsFocused } from '@react-navigation/native';
 import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import {
   MapPin,
@@ -32,6 +32,7 @@ import {
 import { MainTabParamList } from '../../navigation/types';
 import { useResponsive } from '../../utils/responsive';
 import { incidentService } from '../../services/incident.service';
+import { mapboxService } from '../../services/mapbox.service';
 import { mediaService } from '../../services/media.service';
 import { IncidentResponseDto } from '../../types/incident';
 import { useProfileStore } from '../../store/useProfileStore';
@@ -45,6 +46,7 @@ type HomeScreenNavigationProp = BottomTabNavigationProp<MainTabParamList, 'HomeT
 
 export const HomeScreen: React.FC = () => {
   const navigation = useNavigation<HomeScreenNavigationProp>();
+  const isFocused = useIsFocused();
   const { t, i18n } = useTranslation();
   const currentLang = i18n.language?.startsWith('vi') ? 'vi' : 'en';
   const { isSmallDevice, isShortScreen, moderateScale, fontScale } = useResponsive();
@@ -76,8 +78,31 @@ export const HomeScreen: React.FC = () => {
   const [pendingSosAudio, setPendingSosAudio] = useState<PendingAudioDraft | null>(null);
   const [activeIncident, setActiveIncident] = useState<IncidentResponseDto | null>(null);
   const [isSendingSos, setIsSendingSos] = useState(false);
+  const [isCheckingSos, setIsCheckingSos] = useState(false);
   const [sosSendingLoadingText, setSosSendingLoadingText] = useState('');
   const [isSosPressing, setIsSosPressing] = useState(false);
+  const isMountedRef = useRef(true);
+  const isTriggeringSosRef = useRef(false);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Immediately abort and dismiss all SOS modals if the user logs out mid-flow
+  useEffect(() => {
+    if (!isAuthenticated) {
+      isTriggeringSosRef.current = false;
+      setIsCheckingSos(false);
+      setIsSosCameraVisible(false);
+      setIsSosConfirmModalVisible(false);
+      setIsSosSuccessModalVisible(false);
+      setOutOfAreaInfo({ visible: false });
+      setPendingSosAsset(null);
+      setPendingSosAudio(null);
+    }
+  }, [isAuthenticated]);
   const [outOfAreaInfo, setOutOfAreaInfo] = useState<{
     visible: boolean;
     areaName?: string | null;
@@ -87,9 +112,13 @@ export const HomeScreen: React.FC = () => {
     longitude?: number;
   }>({ visible: false });
 
-  // Green GPS accuracy pulsing dot animation
+  // Green GPS accuracy pulsing dot animation (chỉ chạy khi đang đứng ở tab Home để tránh tốn GPU/UI thread trên tab Bản đồ)
   const gpsPulseAnim = useRef(new Animated.Value(1)).current;
   useEffect(() => {
+    if (!isFocused || isCustomLocation) {
+      gpsPulseAnim.setValue(1);
+      return;
+    }
     const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(gpsPulseAnim, {
@@ -108,44 +137,65 @@ export const HomeScreen: React.FC = () => {
     );
     pulse.start();
     return () => pulse.stop();
-  }, []);
+  }, [isFocused, isCustomLocation]);
 
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const lastReportedAtRef = useRef<number | null>(null);
 
-  // Fetch real GPS on mount (shared with Map screen)
+  // Fetch real GPS on mount (shared with Map screen) & sync cooldown without polling AsyncStorage every second
   useEffect(() => {
     refreshLocation();
 
-    const checkCooldown = async () => {
+    const computeRemaining = () => {
       const cooldownMs = incidentService.getCachedReportCooldownMs();
-      if (cooldownMs <= 0) {
+      const last = lastReportedAtRef.current;
+      if (cooldownMs <= 0 || !last) {
         setCooldownSeconds(0);
         return;
       }
-      const cooldownKey = user?.id ? `LAST_SOS_REPORTED_AT_${user.id}` : 'LAST_SOS_REPORTED_AT';
-      const last = await storage.getItem<number>(cooldownKey);
-      if (last) {
-        const diff = Date.now() - Number(last);
-        if (diff < cooldownMs) {
-          setCooldownSeconds(Math.ceil((cooldownMs - diff) / 1000));
-          return;
-        }
-      }
-      setCooldownSeconds(0);
+      const diff = Date.now() - last;
+      setCooldownSeconds(diff < cooldownMs ? Math.ceil((cooldownMs - diff) / 1000) : 0);
     };
 
-    incidentService.getReportCooldownMs().then(() => checkCooldown()).catch(() => { });
-    checkCooldown();
-    const interval = setInterval(checkCooldown, 1000);
+    const syncCooldownFromStorage = async () => {
+      const cooldownKey = user?.id ? `LAST_SOS_REPORTED_AT_${user.id}` : 'LAST_SOS_REPORTED_AT';
+      const last = await storage.getItem<number>(cooldownKey);
+      lastReportedAtRef.current = last ? Number(last) : null;
+      computeRemaining();
+    };
+
+    incidentService.getReportCooldownMs().then(computeRemaining).catch(() => { });
+    incidentService.getServiceArea().catch(() => { });
+    syncCooldownFromStorage();
+    const unsubFocus = navigation.addListener('focus', () => {
+      syncCooldownFromStorage();
+    });
+
     const unsubSettings = mobileIncidentHub.on(MobileHubEvents.ReceiveSettingsChanged, (evt: any) => {
       if (String(evt?.key ?? '').toLowerCase() !== 'citizenincidentalerts') return;
-      incidentService.getReportCooldownMs(true).then(() => checkCooldown()).catch(() => { });
+      incidentService.getReportCooldownMs(true).then(computeRemaining).catch(() => { });
     });
     return () => {
-      clearInterval(interval);
+      unsubFocus();
       unsubSettings();
     };
-  }, [user?.id]);
+  }, [user?.id, navigation]);
+
+  // Only tick once per second while an active cooldown countdown is visible
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = setTimeout(() => {
+      const cooldownMs = incidentService.getCachedReportCooldownMs();
+      const last = lastReportedAtRef.current;
+      if (cooldownMs <= 0 || !last) {
+        setCooldownSeconds(0);
+        return;
+      }
+      const diff = Date.now() - last;
+      setCooldownSeconds(diff < cooldownMs ? Math.ceil((cooldownMs - diff) / 1000) : 0);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [cooldownSeconds]);
 
   const handleRefreshGps = () => {
     refreshLocation(true);
@@ -200,6 +250,7 @@ export const HomeScreen: React.FC = () => {
       const cooldownKey = user?.id ? `LAST_SOS_REPORTED_AT_${user.id}` : 'LAST_SOS_REPORTED_AT';
       await storage.removeItem(cooldownKey);
       await storage.removeItem('LAST_SOS_REPORTED_AT');
+      lastReportedAtRef.current = null;
       setCooldownSeconds(0);
       Alert.alert(
         currentLang === 'en' ? 'Alert Cancelled' : 'Đã Hủy Báo Động',
@@ -213,6 +264,7 @@ export const HomeScreen: React.FC = () => {
 
   // When SOS pulse button is held for 2s: require login, check service area, then open camera with crop, then open confirm modal
   const handleSosTriggered = async () => {
+    if (isTriggeringSosRef.current || isSendingSos) return;
     if (!requireSosAuth(isAuthenticated, navigation as any, t)) return;
     if (cooldownSeconds > 0) {
       const m = Math.floor(cooldownSeconds / 60);
@@ -225,9 +277,16 @@ export const HomeScreen: React.FC = () => {
       );
       return;
     }
+    isTriggeringSosRef.current = true;
+    setSosSendingLoadingText(
+      currentLang === 'en' ? 'Verifying GPS & rescue service area...' : 'Đang kiểm tra vị trí & phạm vi cứu hộ...'
+    );
+    setIsCheckingSos(true);
     try {
       const loc = await useLocationStore.getState().refreshLocation(false);
+      if (!isMountedRef.current || !useAppStore.getState().isAuthenticated) return;
       const areaCheck = await incidentService.checkOutsideServiceArea(loc.latitude, loc.longitude);
+      if (!isMountedRef.current || !useAppStore.getState().isAuthenticated) return;
       if (areaCheck.isOutside) {
         setOutOfAreaInfo({
           visible: true,
@@ -242,7 +301,12 @@ export const HomeScreen: React.FC = () => {
 
       setIsSosCameraVisible(true);
     } catch {
-      setIsSosConfirmModalVisible(true);
+      if (isMountedRef.current && useAppStore.getState().isAuthenticated) {
+        setIsSosConfirmModalVisible(true);
+      }
+    } finally {
+      isTriggeringSosRef.current = false;
+      if (isMountedRef.current) setIsCheckingSos(false);
     }
   };
 
@@ -333,10 +397,8 @@ export const HomeScreen: React.FC = () => {
         );
       }
 
-      const [uploadedPhotoUrl, uploadedAudio] = await Promise.all([
-        mediaService.uploadMedia(pendingSosAsset),
-        activeAudio?.uri ? mediaService.uploadAudioAttachment(activeAudio) : Promise.resolve(null),
-      ]);
+      // Tải ảnh bắt buộc trước để không chia băng thông upload trên mạng di động; audio tùy chọn tải sau
+      const uploadedPhotoUrl = await mediaService.uploadMedia(pendingSosAsset);
       if (!uploadedPhotoUrl) {
         throw new Error(
           currentLang === 'en'
@@ -344,6 +406,12 @@ export const HomeScreen: React.FC = () => {
             : 'Không thể tải ảnh hiện trường bắt buộc lên hệ thống.'
         );
       }
+      const uploadedAudio = activeAudio?.uri
+        ? await mediaService.uploadAudioAttachment(activeAudio).catch((err) => {
+            console.warn('Optional SOS audio upload skipped:', err?.message);
+            return null;
+          })
+        : null;
       const mediaUrls: string[] = [uploadedPhotoUrl];
       const audioAttachments = uploadedAudio ? [uploadedAudio] : [];
 
@@ -356,12 +424,18 @@ export const HomeScreen: React.FC = () => {
       const rawPhone = (user?.phone || profile.phoneNumber || '').trim().replace(/[\s.-]/g, '');
       const validPhone = /^(0|\+84)[35789][0-9]{8}$/.test(rawPhone) ? rawPhone : undefined;
 
+      const resolvedAddress = await mapboxService.resolveReadableAddress(
+        loc.latitude,
+        loc.longitude,
+        loc.address
+      );
+
       const created = await incidentService.createIncident({
         title: t('sos.emergency_sos_title', 'Báo động SOS Khẩn cấp'),
         description: (note.trim() || t('sos.default_description', 'Người dân đè nút SOS 2s kích hoạt báo động khẩn cấp.')).slice(0, 4000),
         latitude: loc.latitude,
         longitude: loc.longitude,
-        locationAddress: loc.address,
+        locationAddress: resolvedAddress,
         reporterName: user?.name || profile.fullName || (currentLang === 'en' ? 'SOS Citizen' : 'Công dân SOS'),
         reporterPhone: validPhone,
         mediaUrls,
@@ -376,7 +450,9 @@ export const HomeScreen: React.FC = () => {
       setActiveIncident(created);
       await recordIncidentId(created.id, { ...created, reportedEventType: eventType } as any);
       const cooldownKey = user?.id ? `LAST_SOS_REPORTED_AT_${user.id}` : 'LAST_SOS_REPORTED_AT';
-      await storage.setItem(cooldownKey, Date.now());
+      const now = Date.now();
+      lastReportedAtRef.current = now;
+      await storage.setItem(cooldownKey, now);
       setCooldownSeconds(Math.ceil(incidentService.getCachedReportCooldownMs() / 1000));
       setPendingSosAsset(null);
       setPendingSosAudio(null);
@@ -516,8 +592,9 @@ export const HomeScreen: React.FC = () => {
             onSosTriggered={handleSosTriggered}
             holdDuration={2000}
             onPressStateChange={setIsSosPressing}
-            disabled={cooldownSeconds > 0}
+            disabled={cooldownSeconds > 0 || isCheckingSos || isSendingSos}
             cooldownSeconds={cooldownSeconds}
+            isActive={isFocused}
           />
 
           {/* Reference Layout Prompt */}
@@ -549,7 +626,7 @@ export const HomeScreen: React.FC = () => {
       </ScrollView>
 
       {/* Fullscreen Emergency Dispatch Loading Overlay */}
-      {isSendingSos && (
+      {(isSendingSos || isCheckingSos) && (
         <View style={styles.emergencyLoadingOverlay}>
           <View style={styles.emergencyLoadingCard}>
             <ActivityIndicator size="large" color="#DC2626" />
@@ -599,7 +676,7 @@ export const HomeScreen: React.FC = () => {
           const incId = activeIncident?.id;
           setActiveIncident(null);
           if (incId) {
-            (navigation as any).navigate('SafetyMapTab', { trackingIncidentId: incId });
+            (navigation as any).navigate('SafetyMapTab', { trackingIncidentId: incId, asDuplicateReporter: false });
           }
         }}
         onCancelIncident={handleCancelIncident}

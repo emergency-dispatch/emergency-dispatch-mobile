@@ -356,7 +356,7 @@ export const IncidentOverviewScreen: React.FC<IncidentOverviewScreenProps> = ({
 
     const sendTelemetry = async () => {
       try {
-        const loc = await locationService.getCurrentLocation();
+        const loc = await locationService.getCurrentLocation({ forceFresh: true, skipAddress: true });
         // Guard against sending any invalid emulator coords outside VN
         if (
           loc.latitude &&

@@ -136,29 +136,69 @@ export const mediaService = {
       ? rawName
       : `${rawName}.${inferredMime.startsWith('audio/') ? 'm4a' : 'jpg'}`;
 
-    const formData = new FormData();
-    formData.append('file', {
-      uri: asset.uri,
-      name: cleanFileName,
-      type: inferredMime,
-    } as any);
+    const isAudio = inferredMime.startsWith('audio/');
+    const timeoutMs = isAudio ? 15_000 : 45_000;
+    const normalizedUri =
+      asset.uri.startsWith('/') ? `file://${asset.uri}` : asset.uri;
 
-    const response = await apiService.post<BackendApiResponse<MediaUploadResult>>(
-      Endpoints.MEDIA.UPLOAD,
-      formData,
-      {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-        transformRequest: (data) => data,
+    // Dùng Axios (XMLHttpRequest -> OkHttp native multipart trên Android/iOS) vì Expo SDK 58 Winter fetch
+    // không hỗ trợ { uri, name, type } trong FormData (ném lỗi "Unsupported FormDataPart implementation").
+    // Retry 1 lần khi mạng rớt nhanh / Render vừa wake-up (502/503/504); không retry sau timeout dài để tránh quay 90s.
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const formData = new FormData();
+      formData.append('file', {
+        uri: normalizedUri,
+        name: cleanFileName,
+        type: inferredMime,
+      } as any);
+
+      let response: BackendApiResponse<MediaUploadResult>;
+      try {
+        response = await apiService.post<BackendApiResponse<MediaUploadResult>>(
+          Endpoints.MEDIA.UPLOAD,
+          formData,
+          {
+            headers: {
+              'Content-Type': 'multipart/form-data',
+            },
+            transformRequest: (data) => data,
+            timeout: timeoutMs,
+          }
+        );
+      } catch (err: any) {
+        const status = err?.response?.status;
+        const isTimeout = err?.code === 'ECONNABORTED';
+        const isTransient =
+          Boolean(err?.isAxiosError) &&
+          !isTimeout &&
+          (!status || status === 502 || status === 503 || status === 504);
+        lastError = isTimeout
+          ? new Error(isEn() ? 'Upload timed out. Please check your network.' : 'Tải tệp quá thời gian. Vui lòng thử lại.')
+          : err instanceof Error
+          ? err
+          : new Error(isEn() ? 'Failed to upload file to server.' : 'Tải tệp lên máy chủ thất bại.');
+
+        // Nếu 401 với ảnh thường sau khi interceptor đã dọn token hết hạn, thử lại 1 lần không kèm token
+        if (attempt === 0 && (isTransient || (status === 401 && !isAudio))) {
+          await new Promise((r) => setTimeout(r, isTransient ? 800 : 100));
+          continue;
+        }
+        throw lastError;
       }
-    );
 
-    if (!response.success || !response.data?.url) {
-      throw new Error(response.message || (isEn() ? 'Failed to upload file to server.' : 'Tải tệp lên máy chủ thất bại.'));
+      if (response?.success && response.data?.url) {
+        return response.data;
+      }
+
+      const msg =
+        response?.message ||
+        (Array.isArray(response?.errors) && response.errors.length > 0 ? response.errors.join('\n') : '') ||
+        (isEn() ? 'Failed to upload file to server.' : 'Tải tệp lên máy chủ thất bại.');
+      throw new Error(msg);
     }
 
-    return response.data;
+    throw lastError || new Error(isEn() ? 'Failed to upload file to server.' : 'Tải tệp lên máy chủ thất bại.');
   },
 
   /**

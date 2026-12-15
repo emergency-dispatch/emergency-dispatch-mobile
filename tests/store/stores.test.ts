@@ -67,13 +67,17 @@ describe('Zustand stores (App, Location, Notification, Profile)', () => {
     expect(useAppStore.getState().user?.email).toBe('c@test.vn');
   });
 
-  it('initAuth clears stored tokens when REMEMBER_ME flag is "0"', async () => {
+  it('initAuth clears stored tokens and stale cached reports when REMEMBER_ME flag is "0" or unauthenticated', async () => {
     await storage.setItem(AppConfig.STORAGE_KEYS.REMEMBER_ME, '0');
     await storage.setItem(AppConfig.STORAGE_KEYS.AUTH_TOKEN, 'stale-tok');
+    await storage.setItem('MY_REPORTED_INCIDENTS_CACHE', [{ id: 'old-inc' }]);
+    await storage.setItem('MY_REPORTED_INCIDENT_IDS', ['old-inc']);
 
     await useAppStore.getState().initAuth();
     expect(useAppStore.getState().isAuthenticated).toBe(false);
     expect(await storage.getItem(AppConfig.STORAGE_KEYS.AUTH_TOKEN)).toBeNull();
+    expect(await storage.getItem('MY_REPORTED_INCIDENTS_CACHE')).toBeNull();
+    expect(await storage.getItem('MY_REPORTED_INCIDENT_IDS')).toBeNull();
   });
 
   it('logout clears auth state, cached incident storage, and revokes refresh token', async () => {
@@ -82,12 +86,16 @@ describe('Zustand stores (App, Location, Notification, Profile)', () => {
       .getState()
       .setAuth({ id: 'u9', email: 'u9@test.vn', name: 'U9', role: 'citizen' }, 'tok-9', 'ref-9', true);
     await storage.setItem('LAST_SOS_REPORTED_AT_u9', 12345);
+    await storage.setItem('MY_REPORTED_INCIDENTS_CACHE', [{ id: 'inc-9' }]);
+    await storage.setItem('MY_REPORTED_INCIDENT_IDS', ['inc-9']);
 
     await useAppStore.getState().logout();
     expect(useAppStore.getState().isAuthenticated).toBe(false);
     expect(useAppStore.getState().user).toBeNull();
     expect(logoutSpy).toHaveBeenCalledWith('ref-9');
     expect(await storage.getItem('LAST_SOS_REPORTED_AT_u9')).toBeNull();
+    expect(await storage.getItem('MY_REPORTED_INCIDENTS_CACHE')).toBeNull();
+    expect(await storage.getItem('MY_REPORTED_INCIDENT_IDS')).toBeNull();
   });
 
   it('useLocationStore caches custom pinned location and resets to live GPS on resetToGps', async () => {

@@ -1,3 +1,4 @@
+import * as Location from 'expo-location';
 import { getCurrentLanguage } from '../i18n';
 
 export const MAPBOX_ACCESS_TOKEN =
@@ -34,6 +35,8 @@ export interface MapMarkerItem {
   distanceKm?: number;
   heading?: number;
   isMine?: boolean;
+  hasTrafficJam?: boolean;
+  trafficWarning?: string;
 }
 
 export interface RoutePoint {
@@ -51,7 +54,19 @@ const HCM_BBOX = '106.35,10.35,107.03,11.16';
 // Nominatim viewbox theo chuẩn minLng,maxLat,maxLng,minLat
 const HCM_NOMINATIM_VIEWBOX = '106.35,11.16,107.03,10.35';
 const SEARCH_CACHE_TTL_MS = 120000;
+const REVERSE_GEOCODE_CACHE_TTL_MS = 600_000; // 10m — street name at ~11m grid doesn't change
 const searchCache = new Map<string, { items: Array<{ name: string; latitude: number; longitude: number }>; ts: number }>();
+const reverseGeocodeCache = new Map<string, { address: string; ts: number }>();
+const inFlightReverseGeocode = new Map<string, Promise<string>>();
+
+/** Nhận diện địa chỉ chưa phân giải được (rỗng, đang tải, "Tọa độ GPS (...)", hoặc chuỗi "lat, lng" thô). */
+export const isRawCoordinateAddress = (address?: string | null): boolean => {
+  const s = String(address || '').trim();
+  if (!s) return true;
+  if (/^(tọa độ gps|gps coordinates|đang xác định|resolving address)/i.test(s)) return true;
+  if (/^[+-]?\d+(?:\.\d+)?\s*,\s*[+-]?\d+(?:\.\d+)?$/.test(s)) return true;
+  return false;
+};
 
 const sqDistToAnchor = (lat: number, lng: number, anchor: { latitude: number; longitude: number }) =>
   (lat - anchor.latitude) ** 2 + (lng - anchor.longitude) ** 2;
@@ -61,51 +76,175 @@ class MapboxService {
 
   /**
    * Reverse geocode coordinates to human-readable Vietnamese address.
-   * Uses Mapbox Geocoding with transparent OpenStreetMap fallback.
+   * Deduplicated in-flight; fallback order: Mapbox → Native OS Geocoder → OSM Nominatim / Photon → raw GPS.
    */
   async reverseGeocode(latitude: number, longitude: number): Promise<string> {
-    // 1. Try Mapbox Geocoding API
-    if (MAPBOX_ACCESS_TOKEN && !MAPBOX_ACCESS_TOKEN.includes('dummy') && !this.mapboxGeocodeDisabled) {
+    const lang = getCurrentLanguage() === 'en' ? 'en' : 'vi';
+    const cacheKey = `${lang}|${latitude.toFixed(4)},${longitude.toFixed(4)}`;
+    const cached = reverseGeocodeCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < REVERSE_GEOCODE_CACHE_TTL_MS) {
+      return cached.address;
+    }
+
+    const existing = inFlightReverseGeocode.get(cacheKey);
+    if (existing) return existing;
+
+    const job = (async () => {
+      const saveAndReturn = (addr: string) => {
+        reverseGeocodeCache.set(cacheKey, { address: addr, ts: Date.now() });
+        return addr;
+      };
+
+      // 1. Try Mapbox Geocoding API (3s timeout so slow networks never hang location refresh)
+      if (MAPBOX_ACCESS_TOKEN && !MAPBOX_ACCESS_TOKEN.includes('dummy') && !this.mapboxGeocodeDisabled) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 3000);
+        try {
+          const mapboxUrl = `https://api.mapbox.com/geocoding/v5/mapbox.places/${longitude},${latitude}.json?access_token=${MAPBOX_ACCESS_TOKEN}&country=VN&language=vi`;
+          const res = await fetch(mapboxUrl, { signal: controller.signal });
+          if (res.status === 401 || res.status === 403) {
+            this.mapboxGeocodeDisabled = true;
+          } else if (res.ok) {
+            const data = await res.json();
+            if (data.features && data.features.length > 0 && data.features[0]?.place_name) {
+              return saveAndReturn(data.features[0].place_name);
+            }
+          }
+        } catch (err) {
+          console.warn('Mapbox reverseGeocode failed, switching to fallback geocoders:', err);
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      }
+
+      // 2. Native OS Geocoder (Google Play Services / CoreLocation — nhanh, không bị OSM rate-limit)
       try {
-        const mapboxUrl = `https://api.mapbox.com/geocoding/v5/mapbox.places/${longitude},${latitude}.json?access_token=${MAPBOX_ACCESS_TOKEN}&country=VN&language=vi`;
-        const res = await fetch(mapboxUrl);
-        if (res.status === 401 || res.status === 403) {
-          this.mapboxGeocodeDisabled = true;
-        } else if (res.ok) {
-          const data = await res.json();
-          if (data.features && data.features.length > 0) {
-            return data.features[0].place_name;
+        let nativeTimer: ReturnType<typeof setTimeout> | undefined;
+        const nativeHits = await Promise.race([
+          Location.reverseGeocodeAsync({ latitude, longitude }).catch(() => []),
+          new Promise<Location.LocationGeocodedAddress[]>((resolve) => {
+            nativeTimer = setTimeout(() => resolve([]), 2500);
+          }),
+        ]).finally(() => {
+          if (nativeTimer) clearTimeout(nativeTimer);
+        });
+        const hit = nativeHits?.[0];
+        if (hit) {
+          const streetLine = [hit.streetNumber, hit.street].filter(Boolean).join(' ').trim();
+          const parts = Array.from(
+            new Set(
+              [streetLine || hit.name, hit.district, hit.subregion, hit.city || hit.region]
+                .map((p) => (p || '').trim())
+                .filter((p) => Boolean(p) && !/^[0-9A-Z]{4}\+[0-9A-Z]{2,}/.test(p))
+            )
+          );
+          if (parts.length > 0) {
+            return saveAndReturn(parts.slice(0, 4).join(', '));
+          }
+          const formatted = String((hit as any).formattedAddress || '')
+            .replace(/^[0-9A-Z]{4}\+[0-9A-Z]{2,},?\s*/i, '')
+            .trim();
+          if (formatted) {
+            return saveAndReturn(formatted);
           }
         }
-      } catch (err) {
-        console.warn('Mapbox reverseGeocode failed, switching to OSM Nominatim:', err);
+      } catch {
+        // Fallback to OSM / Photon below
       }
-    }
 
-    // 2. Robust fallback via OpenStreetMap Nominatim
+      // 3. OpenStreetMap Nominatim (3.5s timeout)
+      {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 3500);
+        try {
+          const osmUrl = `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json&accept-language=${lang}`;
+          const res = await fetch(osmUrl, {
+            headers: { 'User-Agent': 'ResQ-EmergencyDispatch-Mobile/1.1.1' },
+            signal: controller.signal,
+          });
+          if (res?.ok) {
+            const data = await res.json();
+            if (data?.display_name) {
+              const parts = data.display_name.split(', ');
+              const addr = parts.length > 4 ? parts.slice(0, 4).join(', ') : data.display_name;
+              return saveAndReturn(addr);
+            }
+          }
+        } catch {
+          // Fallback to Photon below
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      }
+
+      // 4. Photon OSM reverse geocoder (miễn phí, không giới hạn gắt 1 req/s như Nominatim)
+      {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 3000);
+        try {
+          const photonUrl = `https://photon.komoot.io/reverse?lat=${latitude}&lon=${longitude}&lang=default`;
+          const res = await fetch(photonUrl, { signal: controller.signal });
+          if (res?.ok) {
+            const data = await res.json();
+            const p = data?.features?.[0]?.properties;
+            if (p) {
+              const street = [p.housenumber, p.street].filter(Boolean).join(' ').trim();
+              const parts = Array.from(
+                new Set(
+                  [p.name && p.name !== street ? p.name : null, street, p.district || p.suburb || p.locality, p.city || p.county || p.state]
+                    .map((x) => (x || '').trim())
+                    .filter(Boolean)
+                )
+              );
+              if (parts.length > 0) {
+                return saveAndReturn(parts.slice(0, 4).join(', '));
+              }
+            }
+          }
+        } catch {
+          // Fallback to raw coordinates
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      }
+
+      const isEn = lang === 'en';
+      return isEn
+        ? `GPS Coordinates (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`
+        : `Tọa độ GPS (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`;
+    })().finally(() => {
+      inFlightReverseGeocode.delete(cacheKey);
+    });
+
+    inFlightReverseGeocode.set(cacheKey, job);
+    return job;
+  }
+
+  /**
+   * Đảm bảo địa chỉ gửi lên SOS là tên đường/khu vực đọc được nếu có thể (giới hạn 2.5s để không làm chậm gửi SOS).
+   */
+  async resolveReadableAddress(latitude: number, longitude: number, currentAddress?: string | null): Promise<string> {
+    if (!isRawCoordinateAddress(currentAddress)) {
+      return String(currentAddress).trim();
+    }
+    const fallback =
+      currentAddress && !/^(đang xác định|resolving address)/i.test(currentAddress.trim())
+        ? currentAddress.trim()
+        : (getCurrentLanguage() === 'en'
+            ? `GPS Coordinates (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`
+            : `Tọa độ GPS (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`);
+    let timerId: ReturnType<typeof setTimeout> | undefined;
     try {
-      const osmUrl = `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json&accept-language=vi`;
-      const res = await fetch(osmUrl, {
-        headers: { 'User-Agent': 'EmergencyDispatchApp/1.0' },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.display_name) {
-          const parts = data.display_name.split(', ');
-          if (parts.length > 4) {
-            return parts.slice(0, 4).join(', ');
-          }
-          return data.display_name;
-        }
-      }
-    } catch {
-      // Fallback to default
+      const resolved = await Promise.race([
+        this.reverseGeocode(latitude, longitude).catch(() => fallback),
+        new Promise<string>((resolve) => {
+          timerId = setTimeout(() => resolve(fallback), 2500);
+        }),
+      ]);
+      return resolved || fallback;
+    } finally {
+      if (timerId) clearTimeout(timerId);
     }
-
-    const isEn = getCurrentLanguage() === 'en';
-    return isEn
-      ? `GPS Coordinates (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`
-      : `Tọa độ GPS (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`;
   }
 
   /**

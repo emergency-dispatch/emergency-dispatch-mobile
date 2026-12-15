@@ -2,6 +2,7 @@ import { apiService } from '../api/client';
 import { getCurrentLanguage } from '../i18n';
 import { Endpoints } from '../api/endpoints';
 import { BackendApiResponse } from '../types/auth';
+import type { TrafficHotspotBrief } from '../utils/citizenTracking';
 import {
   AudioAttachmentInputDto,
   CitizenIncidentAlertDto,
@@ -101,12 +102,24 @@ const DEFAULT_SERVICE_AREA: ServiceAreaDto = {
 
 const isEnLang = () => getCurrentLanguage() === 'en';
 
-// Cache service area 60s để tránh gọi lặp khi vừa mở SOS vừa bấm gửi SOS
+// Cache service area 60s, trạm cứu hộ 5 phút và bản đồ công khai 25s (có forceRefresh khi SignalR báo đổi)
 const SERVICE_AREA_CACHE_TTL_MS = 60_000;
+const STATIONS_CACHE_TTL_MS = 5 * 60_000;
+const CITIZEN_MAP_CACHE_TTL_MS = 25_000;
+const TRAFFIC_HOTSPOTS_CACHE_TTL_MS = 15_000;
 const DEFAULT_REPORT_COOLDOWN_MS = 3 * 60_000;
 let cachedServiceArea: ServiceAreaDto | null | undefined;
 let cachedServiceAreaAt = 0;
 let inFlightServiceArea: Promise<ServiceAreaDto | null> | null = null;
+let cachedStations: StationDto[] | null = null;
+let cachedStationsAt = 0;
+let inFlightStations: Promise<StationDto[]> | null = null;
+let cachedCitizenMapIncidents: CitizenMapIncidentDto[] | null = null;
+let cachedCitizenMapAt = 0;
+let inFlightCitizenMap: Promise<CitizenMapIncidentDto[]> | null = null;
+let cachedTrafficHotspots: TrafficHotspotBrief[] | null = null;
+let cachedTrafficHotspotsAt = 0;
+let inFlightTrafficHotspots: Promise<TrafficHotspotBrief[]> | null = null;
 let cachedReportCooldownMs = DEFAULT_REPORT_COOLDOWN_MS;
 let cachedReportCooldownAt = 0;
 let inFlightReportCooldown: Promise<number> | null = null;
@@ -118,16 +131,40 @@ export const incidentService = {
    * Tự kích hoạt mô hình AI Vision-Language chấm điểm Severity.
    */
   async createIncident(dto: CreateIncidentDto): Promise<IncidentResponseDto> {
-    const response = await apiService.post<BackendApiResponse<IncidentResponseDto>>(
-      Endpoints.INCIDENTS.BASE,
-      dto
-    );
+    const payload: CreateIncidentDto = {
+      ...dto,
+      idempotencyKey:
+        dto.idempotencyKey ||
+        `mob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
+    };
 
-    if (!response.success || !response.data) {
-      throw new Error(response.message || (isEnLang() ? 'Unable to submit incident report.' : 'Không thể gửi báo cáo sự cố.'));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let response: BackendApiResponse<IncidentResponseDto>;
+      try {
+        response = await apiService.post<BackendApiResponse<IncidentResponseDto>>(
+          Endpoints.INCIDENTS.BASE,
+          payload
+        );
+      } catch (err: any) {
+        const status = err?.response?.status;
+        const isTransient =
+          Boolean(err?.isAxiosError) &&
+          err?.code !== 'ECONNABORTED' &&
+          (!status || [502, 503, 504].includes(status));
+        if (attempt === 0 && isTransient) {
+          await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
+        throw err;
+      }
+
+      if (!response.success || !response.data) {
+        throw new Error(response.message || (isEnLang() ? 'Unable to submit incident report.' : 'Không thể gửi báo cáo sự cố.'));
+      }
+      return response.data;
     }
 
-    return response.data;
+    throw new Error(isEnLang() ? 'Unable to submit incident report.' : 'Không thể gửi báo cáo sự cố.');
   },
 
   /**
@@ -318,19 +355,35 @@ export const incidentService = {
   },
 
   /**
-   * GET /api/stations — Lấy danh sách toàn bộ trạm cứu hộ
+   * GET /api/stations — Lấy danh sách toàn bộ trạm cứu hộ (cache 5 phút + gộp request trùng)
    */
-  async getStations(): Promise<StationDto[]> {
-    try {
-      const response = await apiService.get<any>(
-        Endpoints.STATIONS.BASE
-      );
-      if (Array.isArray(response)) return response;
-      if (response && Array.isArray(response.data)) return response.data;
-      return [];
-    } catch {
-      return [];
+  async getStations(forceRefresh = false): Promise<StationDto[]> {
+    if (!forceRefresh && cachedStations && Date.now() - cachedStationsAt < STATIONS_CACHE_TTL_MS) {
+      return cachedStations;
     }
+    if (!forceRefresh && inFlightStations) {
+      return inFlightStations;
+    }
+    inFlightStations = (async () => {
+      try {
+        const response = await apiService.get<any>(Endpoints.STATIONS.BASE);
+        const list = Array.isArray(response)
+          ? response
+          : response && Array.isArray(response.data)
+            ? response.data
+            : [];
+        if (list.length > 0) {
+          cachedStations = list;
+          cachedStationsAt = Date.now();
+        }
+        return list;
+      } catch {
+        return cachedStations || [];
+      } finally {
+        inFlightStations = null;
+      }
+    })();
+    return inFlightStations;
   },
 
   /**
@@ -347,7 +400,8 @@ export const incidentService = {
     inFlightServiceArea = (async () => {
       try {
         const response = await apiService.get<BackendApiResponse<ServiceAreaDto | { values: ServiceAreaDto }>>(
-          Endpoints.SETTINGS.SERVICE_AREA
+          Endpoints.SETTINGS.SERVICE_AREA,
+          { timeout: 6000 }
         );
         if (!response.data) return cachedServiceArea ?? null;
         const data = response.data as any;
@@ -381,7 +435,7 @@ export const incidentService = {
       try {
         const response = await apiService.get<
           BackendApiResponse<{ values?: { reportCooldownMinutes?: number }; reportCooldownMinutes?: number }>
-        >(Endpoints.SETTINGS.CITIZEN_INCIDENT_ALERTS);
+        >(Endpoints.SETTINGS.CITIZEN_INCIDENT_ALERTS, { timeout: 5000 });
         const data = response.data;
         const rawMinutes = data?.values?.reportCooldownMinutes ?? data?.reportCooldownMinutes;
         if (typeof rawMinutes === 'number' && Number.isFinite(rawMinutes)) {
@@ -462,16 +516,34 @@ export const incidentService = {
     }
   },
 
-  async getCitizenMapIncidents(pageIndex = 1, pageSize = 200): Promise<CitizenMapIncidentDto[]> {
-    try {
-      const response = await apiService.get<BackendApiResponse<PaginatedResultDto<CitizenMapIncidentDto>>>(
-        Endpoints.CITIZEN_MAP.INCIDENTS,
-        { params: { pageIndex, pageSize } }
-      );
-      return response.success && response.data?.items ? response.data.items : [];
-    } catch {
-      return [];
+  async getCitizenMapIncidents(pageIndex = 1, pageSize = 200, forceRefresh = false): Promise<CitizenMapIncidentDto[]> {
+    const isDefaultPage = pageIndex === 1 && pageSize === 200;
+    if (isDefaultPage && !forceRefresh && cachedCitizenMapIncidents && Date.now() - cachedCitizenMapAt < CITIZEN_MAP_CACHE_TTL_MS) {
+      return cachedCitizenMapIncidents;
     }
+    if (isDefaultPage && !forceRefresh && inFlightCitizenMap) {
+      return inFlightCitizenMap;
+    }
+    const fetchJob = (async () => {
+      try {
+        const response = await apiService.get<BackendApiResponse<PaginatedResultDto<CitizenMapIncidentDto>>>(
+          Endpoints.CITIZEN_MAP.INCIDENTS,
+          { params: { pageIndex, pageSize } }
+        );
+        const items = response.success && response.data?.items ? response.data.items : [];
+        if (isDefaultPage && response.success) {
+          cachedCitizenMapIncidents = items;
+          cachedCitizenMapAt = Date.now();
+        }
+        return items;
+      } catch {
+        return isDefaultPage && cachedCitizenMapIncidents ? cachedCitizenMapIncidents : [];
+      } finally {
+        if (isDefaultPage) inFlightCitizenMap = null;
+      }
+    })();
+    if (isDefaultPage) inFlightCitizenMap = fetchJob;
+    return fetchJob;
   },
 
   async getCitizenMapIncidentByAlert(publicAlertId: string): Promise<CitizenMapIncidentDto | null> {
@@ -495,6 +567,34 @@ export const incidentService = {
     } catch {
       return [];
     }
+  },
+
+  async getActiveTrafficHotspots(forceRefresh = false): Promise<TrafficHotspotBrief[]> {
+    if (!forceRefresh && cachedTrafficHotspots && Date.now() - cachedTrafficHotspotsAt < TRAFFIC_HOTSPOTS_CACHE_TTL_MS) {
+      return cachedTrafficHotspots;
+    }
+    if (!forceRefresh && inFlightTrafficHotspots) {
+      return inFlightTrafficHotspots;
+    }
+    const job = (async () => {
+      try {
+        const response = await apiService.get<BackendApiResponse<TrafficHotspotBrief[]>>(
+          Endpoints.TRAFFIC.ACTIVE
+        );
+        const items = response.success && Array.isArray(response.data) ? response.data : [];
+        if (response.success) {
+          cachedTrafficHotspots = items;
+          cachedTrafficHotspotsAt = Date.now();
+        }
+        return items;
+      } catch {
+        return cachedTrafficHotspots || [];
+      } finally {
+        inFlightTrafficHotspots = null;
+      }
+    })();
+    inFlightTrafficHotspots = job;
+    return job;
   },
 };
 

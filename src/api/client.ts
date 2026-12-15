@@ -12,13 +12,38 @@ export const apiClient: AxiosInstance = axios.create({
   },
 });
 
-// Request Interceptor: Attach Auth Token and Accept-Language if exists
+let inMemoryAuthToken: string | null | undefined = undefined;
+
+export const setInMemoryAuthToken = (token: string | null | undefined) => {
+  inMemoryAuthToken = token;
+};
+
+export const getInMemoryAuthToken = (): string | null | undefined => inMemoryAuthToken;
+
+const PUBLIC_AUTH_PATHS = [
+  '/auth/login',
+  '/auth/register',
+  '/auth/google',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/verify-email',
+  '/auth/resend-verification',
+];
+
+// Request Interceptor: Attach Auth Token (RAM cache first, AsyncStorage fallback; skip on public login/register) and Accept-Language
 apiClient.interceptors.request.use(
   async (config: InternalAxiosRequestConfig) => {
     try {
-      const token = await storage.getItem<string>(AppConfig.STORAGE_KEYS.AUTH_TOKEN);
-      if (token && config.headers) {
-        config.headers.Authorization = `Bearer ${token}`;
+      const reqUrl = String(config.url || '');
+      const isPublicAuth = PUBLIC_AUTH_PATHS.some((p) => reqUrl.includes(p));
+      if (!isPublicAuth) {
+        const token =
+          inMemoryAuthToken !== undefined
+            ? inMemoryAuthToken
+            : await storage.getItem<string>(AppConfig.STORAGE_KEYS.AUTH_TOKEN);
+        if (token && config.headers) {
+          config.headers.Authorization = `Bearer ${token}`;
+        }
       }
 
       // Automatically attach user display language preference to backend
@@ -85,8 +110,14 @@ apiClient.interceptors.response.use(
         '1. Backend đang chạy tại cổng 5000.\n' +
         '2. Nếu dùng điện thoại thật qua Wi-Fi, hãy chạy lệnh:\n' +
         '   dotnet run --urls "http://0.0.0.0:5000"';
+    } else if (error.code === 'ECONNABORTED') {
+      error.message = 'Kết nối máy chủ quá thời gian phản hồi. Vui lòng thử lại.';
     } else if (!error.response || error.message === 'Network Error') {
-      error.message = `Không thể kết nối đến máy chủ (${AppConfig.API_BASE_URL}). Vui lòng kiểm tra kết nối mạng.`;
+      const rawReason =
+        typeof error.message === 'string' && error.message && error.message !== 'Network Error'
+          ? ` [${error.message}]`
+          : '';
+      error.message = `Không thể kết nối đến máy chủ (${AppConfig.API_BASE_URL}). Vui lòng kiểm tra kết nối mạng.${rawReason}`;
     } else if (error.response?.data) {
       const data = error.response.data;
       if (typeof data === 'string' && data.trim()) {
@@ -119,6 +150,7 @@ apiClient.interceptors.response.use(
           if (refreshRes.data?.success && refreshRes.data?.data?.accessToken) {
             const newAccess = refreshRes.data.data.accessToken;
             const newRefresh = refreshRes.data.data.refreshToken;
+            setInMemoryAuthToken(newAccess);
             await storage.setItem(AppConfig.STORAGE_KEYS.AUTH_TOKEN, newAccess);
             if (newRefresh) {
               await storage.setItem(AppConfig.STORAGE_KEYS.REFRESH_TOKEN, newRefresh);
@@ -131,9 +163,14 @@ apiClient.interceptors.response.use(
           }
         }
       } catch (refreshErr) {
-        // Refresh failed, clear tokens
-        await storage.removeItem(AppConfig.STORAGE_KEYS.AUTH_TOKEN);
-        await storage.removeItem(AppConfig.STORAGE_KEYS.REFRESH_TOKEN);
+        // Refresh failed, clear tokens & stale cached reports
+        setInMemoryAuthToken(null);
+        await Promise.all([
+          storage.removeItem(AppConfig.STORAGE_KEYS.AUTH_TOKEN),
+          storage.removeItem(AppConfig.STORAGE_KEYS.REFRESH_TOKEN),
+          storage.removeItem('MY_REPORTED_INCIDENTS_CACHE'),
+          storage.removeItem('MY_REPORTED_INCIDENT_IDS'),
+        ]);
       }
     }
 

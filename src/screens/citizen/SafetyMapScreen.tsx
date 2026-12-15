@@ -56,7 +56,9 @@ import { IncidentResponseDto } from '../../types/incident';
 import { requireSosAuth } from '../../utils/sosAuth';
 import { resolveVehicleMeta } from '../../utils/incidentFleetMeta';
 import {
+  formatCitizenAreaAlert,
   getActiveTrackingUnits,
+  hasActiveTrafficJamNear,
   isConfirmedDuplicateIncident,
   pickHighlightTrackingUnit,
   resolveAggregateDispatchStatus,
@@ -715,13 +717,14 @@ export const SafetyMapScreen: React.FC = () => {
 
       const isCitizenRole = isAuthenticated && user?.role !== 'staff';
 
-      // 4. Load stations (cached 5m), service area (cached 60s), citizen public incidents (cached 25s unless forced),
+      // 4. Load stations (cached 5m), service area (cached 60s), citizen public incidents (cached 25s) & active traffic jams (cached 15s),
       // và chỉ gọi /rescue-units cho Staff (Citizen nhận 403 từ BE, đã lấy xe từ getTracking)
-      const [rescueUnitsRes, stationsRes, serviceAreaRes, citizenMapRes] = await Promise.allSettled([
+      const [rescueUnitsRes, stationsRes, serviceAreaRes, citizenMapRes, trafficHotspotsRes] = await Promise.allSettled([
         isCitizenRole ? Promise.resolve([]) : incidentService.getRescueUnits(),
         incidentService.getStations(!isSilent),
         incidentService.getServiceArea(!isSilent),
         isCitizenRole ? incidentService.getCitizenMapIncidents(1, 200, !isSilent || forceCitizenMap) : Promise.resolve([]),
+        isCitizenRole ? incidentService.getActiveTrafficHotspots(!isSilent || forceCitizenMap) : Promise.resolve([]),
       ]);
 
       if (serviceAreaRes.status === 'fulfilled' && serviceAreaRes.value) {
@@ -900,6 +903,7 @@ export const SafetyMapScreen: React.FC = () => {
 
       const ownIncidentIds = new Set(activeIncidents.map((i) => i.id));
       const publicIncidentList = citizenMapRes.status === 'fulfilled' ? citizenMapRes.value || [] : [];
+      const activeTrafficHotspots = trafficHotspotsRes.status === 'fulfilled' ? trafficHotspotsRes.value || [] : [];
       const publicIncidentMarkers: MapMarkerItem[] = publicIncidentList
         .filter(
           (item) =>
@@ -908,29 +912,25 @@ export const SafetyMapScreen: React.FC = () => {
             typeof item.longitude === 'number'
         )
         .map((item) => {
-          const ev: any = item.eventType;
-          const pCat =
-            ev === 'TrafficAccident' || ev === 2
-              ? 'accident'
-              : ev === 'FireExplosion' || ev === 1
-                ? 'fire'
-                : ev && ev !== 'None' && ev !== 'Unknown' && ev !== 0
-                  ? 'other'
-                  : 'unknown';
-          const rawMsg = item.message || item.area || '';
-          const areaClean = item.area || rawMsg.replace(/^(?:An incident has been reported at|Có sự cố tại)\s+/i, '').replace(/\.$/, '');
-          const displayMsg =
-            currentLang === 'en'
-              ? (/^Có sự cố tại /i.test(rawMsg) ? `An incident has been reported at ${areaClean}.` : (rawMsg || 'Public incident alert'))
-              : (/^An incident has been reported at /i.test(rawMsg) ? `Có sự cố tại ${areaClean}.` : (rawMsg || 'Cảnh báo sự cố'));
+          const hasTrafficJam = hasActiveTrafficJamNear(item, activeTrafficHotspots);
+          const formatted = formatCitizenAreaAlert({
+            eventType: item.eventType,
+            area: item.area,
+            rawMessage: item.message,
+            lang: currentLang,
+            hasTrafficJam,
+          });
+          const displayLocation = formatted.area || item.area || formatted.headline;
           return {
             id: item.id,
-            title: displayMsg,
-            description: `📍 ${item.area}`,
+            title: `📍 ${displayLocation}`,
+            description: '',
+            hasTrafficJam,
+            trafficWarning: formatted.mapTrafficNote ? `⚠️ ${formatted.mapTrafficNote}` : undefined,
             latitude: item.latitude,
             longitude: item.longitude,
             type: 'public_incident',
-            category: pCat,
+            category: formatted.category,
             severity: item.severity,
             status: item.status,
           };
@@ -1206,7 +1206,7 @@ export const SafetyMapScreen: React.FC = () => {
         loadMapData(true);
         return;
       }
-      loadMapData(true).then(() => {
+      loadMapData(true, undefined, true).then(() => {
         if (cancelled) return;
         mapRef.current?.flyTo(item.latitude, item.longitude, 15);
         setTimeout(() => mapRef.current?.openMarkerPopup?.(item.id), 350);

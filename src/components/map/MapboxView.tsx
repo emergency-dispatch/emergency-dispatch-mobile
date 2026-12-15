@@ -1075,8 +1075,14 @@ const MapboxViewInner = forwardRef<MapboxViewRef, MapboxViewProps>(
                 ? { bg: '#F0F9FF', border: '#0284C7', icon: '#0369A1', badge: 'badge-blue', label: isEn ? 'AREA WARNING' : 'CẢNH BÁO KHU VỰC' }
                 : { bg: '#FFF7ED', border: '#EA580C', icon: '#C2410C', badge: 'badge-amber', label: isEn ? 'AREA INCIDENT' : 'SỰ CỐ KHU VỰC' };
           var pGlyph = SVG_ICONS[pCat] || SVG_ICONS.unknown;
-          customHtml = '<div style="width:28px;height:28px;border-radius:9px;background:' + pPalette.bg + ';border:2px solid ' + pPalette.border + ';box-shadow:0 2px 8px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;cursor:pointer;">' +
+          var jamBadgeHtml = m.hasTrafficJam
+            ? '<span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:9999px;background:#0F172A;border:1.5px solid #F59E0B;box-shadow:0 1px 4px rgba(15,23,42,0.5);display:flex;align-items:center;justify-content:center;pointer-events:none;">' +
+              '<svg viewBox="0 0 24 24" width="10" height="10" fill="#FBBF24"><path d="M5 11l1.5-4.5A2 2 0 0 1 8.4 5h7.2a2 2 0 0 1 1.9 1.5L19 11h1a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-1v1a1 1 0 0 1-1 1h-1.5a1 1 0 0 1-1-1v-1h-7v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-1H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h1zm2.2-4L6.3 10h11.4l-.9-3H7.2zM6.5 14.5a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4zm11 0a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4z"/></svg>' +
+              '</span>'
+            : '';
+          customHtml = '<div style="position:relative;width:28px;height:28px;border-radius:9px;background:' + pPalette.bg + ';border:2px solid ' + pPalette.border + ';box-shadow:0 2px 8px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;cursor:pointer;">' +
             pGlyph.replace('width="16" height="16"', 'width="14" height="14"').replace(/\{COLOR\}/g, pPalette.icon) +
+            jamBadgeHtml +
             '</div>';
           iconSize = [28, 28];
           iconAnchor = [14, 14];
@@ -1151,9 +1157,14 @@ const MapboxViewInner = forwardRef<MapboxViewRef, MapboxViewProps>(
             '<div style="font-size:10px;font-weight:700;color:' + stColor + ';margin-top:5px;padding-top:5px;border-top:1px solid #E2E8F0;">' + stPrefix + stText + '</div>' +
             '</div>';
         } else {
+          var descHtml = m.description ? '<div class="popup-desc">' + m.description + '</div>' : '';
+          var trafficHtml = m.trafficWarning
+            ? '<div style="margin-top:5px;padding:4px 6px;border-radius:6px;background:#FFFBEB;border:1px solid #FDE68A;color:#B45309;font-size:10.5px;font-weight:700;line-height:1.35;">' + m.trafficWarning + '</div>'
+            : '';
           popupHtml = '<span class="popup-badge ' + badgeClass + '">' + badgeText + '</span>' +
             '<div class="popup-title">' + m.title + '</div>' +
-            '<div class="popup-desc">' + m.description + '</div>' +
+            descHtml +
+            trafficHtml +
             etaPopupHtml +
             phoneHtml;
         }
@@ -1173,6 +1184,7 @@ const MapboxViewInner = forwardRef<MapboxViewRef, MapboxViewProps>(
           m.etaMinutes || '',
           m.distanceKm || '',
           m.isMine ? '1' : '0',
+          m.hasTrafficJam ? '1' : '0',
           typeof m.heading === 'number' ? Math.round(m.heading) : ''
         ].join('|');
 

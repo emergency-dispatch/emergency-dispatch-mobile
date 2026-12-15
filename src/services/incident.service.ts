@@ -2,6 +2,7 @@ import { apiService } from '../api/client';
 import { getCurrentLanguage } from '../i18n';
 import { Endpoints } from '../api/endpoints';
 import { BackendApiResponse } from '../types/auth';
+import type { TrafficHotspotBrief } from '../utils/citizenTracking';
 import {
   AudioAttachmentInputDto,
   CitizenIncidentAlertDto,
@@ -105,6 +106,7 @@ const isEnLang = () => getCurrentLanguage() === 'en';
 const SERVICE_AREA_CACHE_TTL_MS = 60_000;
 const STATIONS_CACHE_TTL_MS = 5 * 60_000;
 const CITIZEN_MAP_CACHE_TTL_MS = 25_000;
+const TRAFFIC_HOTSPOTS_CACHE_TTL_MS = 15_000;
 const DEFAULT_REPORT_COOLDOWN_MS = 3 * 60_000;
 let cachedServiceArea: ServiceAreaDto | null | undefined;
 let cachedServiceAreaAt = 0;
@@ -115,6 +117,9 @@ let inFlightStations: Promise<StationDto[]> | null = null;
 let cachedCitizenMapIncidents: CitizenMapIncidentDto[] | null = null;
 let cachedCitizenMapAt = 0;
 let inFlightCitizenMap: Promise<CitizenMapIncidentDto[]> | null = null;
+let cachedTrafficHotspots: TrafficHotspotBrief[] | null = null;
+let cachedTrafficHotspotsAt = 0;
+let inFlightTrafficHotspots: Promise<TrafficHotspotBrief[]> | null = null;
 let cachedReportCooldownMs = DEFAULT_REPORT_COOLDOWN_MS;
 let cachedReportCooldownAt = 0;
 let inFlightReportCooldown: Promise<number> | null = null;
@@ -562,6 +567,34 @@ export const incidentService = {
     } catch {
       return [];
     }
+  },
+
+  async getActiveTrafficHotspots(forceRefresh = false): Promise<TrafficHotspotBrief[]> {
+    if (!forceRefresh && cachedTrafficHotspots && Date.now() - cachedTrafficHotspotsAt < TRAFFIC_HOTSPOTS_CACHE_TTL_MS) {
+      return cachedTrafficHotspots;
+    }
+    if (!forceRefresh && inFlightTrafficHotspots) {
+      return inFlightTrafficHotspots;
+    }
+    const job = (async () => {
+      try {
+        const response = await apiService.get<BackendApiResponse<TrafficHotspotBrief[]>>(
+          Endpoints.TRAFFIC.ACTIVE
+        );
+        const items = response.success && Array.isArray(response.data) ? response.data : [];
+        if (response.success) {
+          cachedTrafficHotspots = items;
+          cachedTrafficHotspotsAt = Date.now();
+        }
+        return items;
+      } catch {
+        return cachedTrafficHotspots || [];
+      } finally {
+        inFlightTrafficHotspots = null;
+      }
+    })();
+    inFlightTrafficHotspots = job;
+    return job;
   },
 };
 

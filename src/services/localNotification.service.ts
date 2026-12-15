@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 export const ALERT_CHANNEL_ID = 'incident-alerts';
 
@@ -6,6 +6,7 @@ type NotificationsModule = typeof import('expo-notifications');
 
 let cachedModule: NotificationsModule | null | undefined;
 let handlerConfigured = false;
+const presentedNotificationIds = new Set<string>();
 
 /**
  * Expo Go Android SDK 53+ bỏ hỗ trợ push của expo-notifications và bắn lỗi/cảnh báo ngay khi require module.
@@ -36,12 +37,18 @@ function getNotificationsModule(): NotificationsModule | null {
     if (!handlerConfigured) {
       handlerConfigured = true;
       mod.setNotificationHandler({
-        handleNotification: async () => ({
-          shouldShowBanner: true,
-          shouldShowList: true,
-          shouldPlaySound: true,
-          shouldSetBadge: false,
-        }),
+        handleNotification: async (notification) => {
+          const data = (notification?.request?.content?.data || {}) as Record<string, unknown>;
+          // Khi app đang mở trên màn hình và đã có banner cảnh báo khu vực trượt xuống thì chỉ lưu 1 mục vào khay thông báo, không bật thêm heads-up đè lên
+          const suppressForegroundBanner =
+            AppState.currentState === 'active' && Boolean(data.publicAlertId);
+          return {
+            shouldShowBanner: !suppressForegroundBanner,
+            shouldShowList: true,
+            shouldPlaySound: !suppressForegroundBanner,
+            shouldSetBadge: false,
+          };
+        },
       });
     }
     cachedModule = mod;
@@ -97,14 +104,25 @@ export async function ensureLocalNotificationsReady(isVi: boolean): Promise<void
 export async function presentLocalNotification(
   title: string,
   body: string,
-  data?: Record<string, string | undefined>
+  data?: Record<string, string | undefined>,
+  identifier?: string
 ): Promise<void> {
+  const dedupKey = identifier ? identifier.toLowerCase() : undefined;
+  if (dedupKey) {
+    if (presentedNotificationIds.has(dedupKey)) return;
+    presentedNotificationIds.add(dedupKey);
+    if (presentedNotificationIds.size > 200) {
+      const oldest = presentedNotificationIds.values().next().value;
+      if (oldest) presentedNotificationIds.delete(oldest);
+    }
+  }
   const Notifications = getNotificationsModule();
   if (!Notifications) return;
   try {
     const perm = await Notifications.getPermissionsAsync();
     if (perm.status !== 'granted') return;
     await Notifications.scheduleNotificationAsync({
+      ...(dedupKey ? { identifier: dedupKey } : {}),
       content: {
         title,
         body,

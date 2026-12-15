@@ -35,6 +35,8 @@ export interface MapMarkerItem {
   distanceKm?: number;
   heading?: number;
   isMine?: boolean;
+  hasTrafficJam?: boolean;
+  trafficWarning?: string;
 }
 
 export interface RoutePoint {

@@ -24,6 +24,7 @@ import {
 } from '../../services/localNotification.service';
 import { storage } from '../../services/storage';
 import { useAppStore } from '../../store/useAppStore';
+import { formatCitizenAreaAlert, hasActiveTrafficJamNear } from '../../utils/citizenTracking';
 import i18n from '../../i18n';
 import {
   CitizenRescueAlertModal,
@@ -44,7 +45,10 @@ interface AreaBannerPayload {
   id: string;
   publicAlertId: string;
   notificationId?: string;
+  title: string;
   message: string;
+  trafficAdvisory: string | null;
+  fullPushBody: string;
 }
 
 export const CitizenNotificationListener: React.FC = () => {
@@ -57,6 +61,8 @@ export const CitizenNotificationListener: React.FC = () => {
   const bannerOpacity = useRef(new Animated.Value(0)).current;
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handledKeysRef = useRef<Set<string>>(new Set());
+  const inFlightAreaKeysRef = useRef<Set<string>>(new Set());
+  const pollInFlightRef = useRef(false);
   const seededInitialRef = useRef(false);
 
   const isCitizen = isAuthenticated && user?.role !== 'staff';
@@ -129,14 +135,25 @@ export const CitizenNotificationListener: React.FC = () => {
 
     let cancelled = false;
     const seenModalsKey = `SEEN_CITIZEN_ALERT_MODALS_${user?.id || 'anon'}`;
-    const seenModalsReady = storage
-      .getItem<string[]>(seenModalsKey)
-      .then((saved) => {
-        if (!cancelled && Array.isArray(saved)) {
-          saved.forEach((k) => handledKeysRef.current.add(k));
-        }
-      })
-      .catch(() => {});
+    const seenAreasKey = `SEEN_CITIZEN_AREA_ALERTS_${user?.id || 'anon'}`;
+    const seenModalsReady = Promise.all([
+      storage
+        .getItem<string[]>(seenModalsKey)
+        .then((saved) => {
+          if (!cancelled && Array.isArray(saved)) {
+            saved.forEach((k) => handledKeysRef.current.add(k));
+          }
+        })
+        .catch(() => {}),
+      storage
+        .getItem<string[]>(seenAreasKey)
+        .then((saved) => {
+          if (!cancelled && Array.isArray(saved)) {
+            saved.forEach((id) => handledKeysRef.current.add(`area-${String(id).toLowerCase()}`));
+          }
+        })
+        .catch(() => {}),
+    ]);
 
     const triggerAlert = async (payload: MobileRescueAlertPayload, markNotifId?: string) => {
       await seenModalsReady;
@@ -155,10 +172,15 @@ export const CitizenNotificationListener: React.FC = () => {
         apiService.put(Endpoints.NOTIFICATIONS.READ(markNotifId)).catch(() => {});
       }
       setActiveAlert(payload);
-      void presentLocalNotification(payload.title, payload.message, {
-        trackingIncidentId: payload.incidentId || undefined,
-        asDuplicateReporter: payload.kind === 'duplicate_confirmed' ? 'true' : undefined,
-      });
+      void presentLocalNotification(
+        payload.title,
+        payload.message,
+        {
+          trackingIncidentId: payload.incidentId || undefined,
+          asDuplicateReporter: payload.kind === 'duplicate_confirmed' ? 'true' : undefined,
+        },
+        payload.id
+      );
     };
 
     const verifyOwnActiveIncident = async (incidentId: string | null | undefined): Promise<boolean> => {
@@ -193,12 +215,13 @@ export const CitizenNotificationListener: React.FC = () => {
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       setAreaBanner(payload);
       void presentLocalNotification(
-        (i18n.language || 'vi').startsWith('vi') ? 'Cảnh báo sự cố' : 'Incident alert',
-        payload.message,
+        payload.title,
+        payload.fullPushBody,
         {
           publicAlertId: payload.publicAlertId,
           notificationId: payload.notificationId,
-        }
+        },
+        payload.id
       );
       bannerTimerRef.current = setTimeout(() => {
         setAreaBanner(null);
@@ -232,38 +255,51 @@ export const CitizenNotificationListener: React.FC = () => {
 
       if (isAreaAlert) {
         const publicAlertId = parsedData.publicAlertId || notif.id;
-        const areaKey = `area-${publicAlertId}`;
-        if (handledKeysRef.current.has(areaKey)) return;
+        const areaKey = `area-${String(publicAlertId).toLowerCase()}`;
+        if (handledKeysRef.current.has(areaKey) || inFlightAreaKeysRef.current.has(areaKey)) return;
+        inFlightAreaKeysRef.current.add(areaKey);
 
-        if (initialSeed) {
-          if (notif.isRead) {
+        try {
+          await seenModalsReady;
+          if (cancelled || handledKeysRef.current.has(areaKey)) return;
+
+          if (initialSeed && notif.isRead) {
             handledKeysRef.current.add(areaKey);
             return;
           }
-          const seenKey = `SEEN_CITIZEN_AREA_ALERTS_${user?.id || 'anon'}`;
-          const seen = (await storage.getItem<string[]>(seenKey)) || [];
-          if (seen.includes(publicAlertId)) {
+
+          // Lấy eventType & điểm ùn tắc đang hoạt động để ghi rõ loại sự cố và chỉ kèm cảnh báo ùn tắc khi Operator đã xác nhận
+          const [activePin, activeHotspots] = await Promise.all([
+            incidentService.getCitizenMapIncidentByAlert(publicAlertId).catch(() => null),
+            incidentService.getActiveTrafficHotspots(true).catch(() => []),
+          ]);
+          if (initialSeed && !activePin) {
             handledKeysRef.current.add(areaKey);
             return;
           }
-          // Chỉ hiện banner lúc vừa đăng nhập nếu sự cố vẫn còn hiệu lực trên bản đồ Citizen
-          const activePin = await incidentService.getCitizenMapIncidentByAlert(publicAlertId);
-          if (!activePin) {
-            handledKeysRef.current.add(areaKey);
-            return;
-          }
+          if (cancelled) return;
+
+          const hasTrafficJam = Boolean(activePin && hasActiveTrafficJamNear(activePin, activeHotspots));
+          const formatted = formatCitizenAreaAlert({
+            eventType: activePin?.eventType,
+            area: activePin?.area,
+            rawMessage: notif.message || activePin?.message,
+            lang: (i18n.language || 'vi').startsWith('vi') ? 'vi' : 'en',
+            hasTrafficJam,
+          });
+
+          await showAreaBanner({
+            id: areaKey,
+            publicAlertId,
+            notificationId: notif.id,
+            title: formatted.title,
+            message: formatted.headline,
+            trafficAdvisory: formatted.trafficAdvisory,
+            fullPushBody: formatted.fullPushBody,
+          });
+        } finally {
+          inFlightAreaKeysRef.current.delete(areaKey);
         }
-
-        await showAreaBanner({
-          id: areaKey,
-          publicAlertId,
-          notificationId: notif.id,
-          message:
-            notif.message ||
-            ((i18n.language || 'vi').startsWith('vi')
-              ? 'Có sự cố tại khu vực gần đây.'
-              : 'An incident has been reported nearby.'),
-        });
         return;
       }
 
@@ -330,6 +366,8 @@ export const CitizenNotificationListener: React.FC = () => {
     };
 
     const pollRecentNotifications = async () => {
+      if (pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
       try {
         const res = await apiService.get<{
           success: boolean;
@@ -348,6 +386,8 @@ export const CitizenNotificationListener: React.FC = () => {
         }
       } catch {
         // ignore network poll hiccup
+      } finally {
+        pollInFlightRef.current = false;
       }
     };
 
@@ -403,7 +443,9 @@ export const CitizenNotificationListener: React.FC = () => {
     return () => {
       cancelled = true;
       seededInitialRef.current = false;
+      pollInFlightRef.current = false;
       handledKeysRef.current.clear();
+      inFlightAreaKeysRef.current.clear();
       setActiveAlert(null);
       setAreaBanner(null);
       clearInterval(pollTimer);
@@ -458,8 +500,8 @@ export const CitizenNotificationListener: React.FC = () => {
             </View>
             <View style={styles.bannerContent}>
               <View style={styles.bannerTopRow}>
-                <Text style={styles.bannerTitle}>
-                  {(i18n.language || 'vi').startsWith('vi') ? 'Cảnh báo sự cố' : 'Incident alert'}
+                <Text style={styles.bannerTitle} numberOfLines={1}>
+                  {areaBanner.title}
                 </Text>
                 <Text style={styles.bannerTime}>
                   {(i18n.language || 'vi').startsWith('vi') ? 'Vừa xong' : 'Just now'}
@@ -468,6 +510,11 @@ export const CitizenNotificationListener: React.FC = () => {
               <Text style={styles.bannerMessage} numberOfLines={2}>
                 {areaBanner.message}
               </Text>
+              {areaBanner.trafficAdvisory ? (
+                <Text style={styles.bannerTraffic} numberOfLines={2}>
+                  ⚠️ {areaBanner.trafficAdvisory}
+                </Text>
+              ) : null}
             </View>
             <TouchableOpacity
               onPress={dismissAreaBanner}
@@ -553,8 +600,22 @@ const styles = StyleSheet.create({
   },
   bannerMessage: {
     fontSize: 12.5,
-    color: '#334155',
+    fontWeight: '600',
+    color: '#1E293B',
     lineHeight: 17,
+  },
+  bannerTraffic: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#B45309',
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    marginTop: 5,
+    lineHeight: 15.5,
   },
   bannerClose: {
     padding: 4,

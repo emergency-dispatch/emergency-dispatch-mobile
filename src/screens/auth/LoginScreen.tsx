@@ -11,8 +11,6 @@ import {
   Switch,
   Animated,
   Easing,
-  NativeModules,
-  TurboModuleRegistry,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -39,7 +37,6 @@ import { LanguageSelectorModal } from '../../components/common/LanguageSelectorM
 import { AuthStackParamList } from '../../navigation/types';
 import { useAppStore, mapBackendUser } from '../../store/useAppStore';
 import { authService } from '../../services/auth.service';
-import { incidentService } from '../../services/incident.service';
 import { storage } from '../../services/storage';
 import { isValidEmail, isValidPhoneNumber } from '../../utils/validators';
 import { useResponsive } from '../../utils/responsive';
@@ -49,11 +46,8 @@ import { AppConfig } from '../../constants/config';
 type GoogleSigninPkg = typeof import('@react-native-google-signin/google-signin');
 
 const loadGoogleSignin = (): GoogleSigninPkg | null => {
-  // Kiểm tra non-enforcing trước khi require để không kích hoạt Invariant Violation trên Expo Go
-  if (!TurboModuleRegistry?.get?.('RNGoogleSignin') && !NativeModules?.RNGoogleSignin) {
-    return null;
-  }
   try {
+    // Lazy require để không crash khi mở bằng Expo Go (không có native module RNGoogleSignin)
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     return require('@react-native-google-signin/google-signin') as GoogleSigninPkg;
   } catch {
@@ -80,8 +74,6 @@ export const LoginScreen: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    // Làm ấm kết nối TLS/HTTP tới BE ngay khi mở màn đăng nhập để lúc bấm Đăng nhập phản hồi nhanh hơn
-    void incidentService.getServiceArea().catch(() => {});
     Promise.all([
       storage.getItem<string>(AppConfig.STORAGE_KEYS.REMEMBER_ME),
       storage.getItem<string>(AppConfig.STORAGE_KEYS.REMEMBERED_ACCOUNT),
@@ -94,7 +86,7 @@ export const LoginScreen: React.FC = () => {
           setAccount((cur) => cur || savedAccount);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       active = false;
     };
@@ -160,9 +152,9 @@ export const LoginScreen: React.FC = () => {
     try {
       const authData = await authService.googleLogin({ idToken });
       const mappedUser = mapBackendUser(authData.user);
-      void setAuth(mappedUser, authData.accessToken, authData.refreshToken, rememberMe);
+      await setAuth(mappedUser, authData.accessToken, authData.refreshToken, rememberMe);
       if (rememberMe && mappedUser.email) {
-        void storage.setItem(AppConfig.STORAGE_KEYS.REMEMBERED_ACCOUNT, mappedUser.email);
+        await storage.setItem(AppConfig.STORAGE_KEYS.REMEMBERED_ACCOUNT, mappedUser.email);
       }
       (navigation as any).navigate('Main');
     } catch (error: any) {
@@ -277,9 +269,9 @@ export const LoginScreen: React.FC = () => {
       });
 
       const mappedUser = mapBackendUser(authData.user);
-      void setAuth(mappedUser, authData.accessToken, authData.refreshToken, rememberMe);
+      await setAuth(mappedUser, authData.accessToken, authData.refreshToken, rememberMe);
       if (rememberMe) {
-        void storage.setItem(AppConfig.STORAGE_KEYS.REMEMBERED_ACCOUNT, email);
+        await storage.setItem(AppConfig.STORAGE_KEYS.REMEMBERED_ACCOUNT, email);
       }
 
       (navigation as any).navigate('Main');
